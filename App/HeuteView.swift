@@ -46,10 +46,36 @@ struct Tagesueberblick: Codable, Equatable {
         var gewicht: Gewicht?
     }
 
+    struct Vorhersage: Codable, Equatable {
+        struct Tag: Codable, Equatable {
+            var tempMin: Double?
+            var tempMax: Double?
+            var regen: Double?
+
+            enum CodingKeys: String, CodingKey {
+                case tempMin = "temp_min"
+                case tempMax = "temp_max"
+                case regen = "regen_wahrscheinlichkeit"
+            }
+
+            /// „5 bis 14 °C · Regen 20 %“
+            var text: String? {
+                guard let tempMin, let tempMax else { return nil }
+                var text = "\(Int(tempMin.rounded())) bis \(Int(tempMax.rounded())) °C"
+                if let regen { text += " · Regen \(Int(regen.rounded())) %" }
+                return text
+            }
+        }
+
+        var heute: Tag?
+    }
+
     var tag: String
     var uebersicht: Uebersicht?
     var essen: Essen?
     var koerper: Koerper?
+    /// Nur für den heutigen Tag: der Rest des Tages.
+    var vorhersage: Vorhersage?
 }
 
 enum Dauertext {
@@ -82,59 +108,14 @@ enum Dauertext {
     }
 }
 
-/// Eine Kachel mit Symbol, Name und Wert. Die Bereichsfarbe sitzt nur im Symbol, der Text bleibt in den Textfarben.
-struct Kachel: View {
-    let name: String
-    let wert: String
-    let symbol: String
-    let farbe: Color
-    /// Die Kachel führt auf eine Unterseite: Dann steht rechts ein Pfeil.
-    var oeffnet = false
-
-    var body: some View {
-        HStack(spacing: Abstand.eng) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(farbe)
-                .frame(width: 26)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name)
-                    .font(.caption)
-                    .foregroundStyle(Color.text2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Text(wert)
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(Color.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            Spacer(minLength: 0)
-            if oeffnet {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.text3)
-                    .accessibilityHidden(true)
-            }
-        }
-        .alsFlaeche(innen: Abstand.kachel)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Der Hauptbildschirm: der Tag auf einen Blick, möglichst ohne Scrollen, und unten in Daumenreichweite Essen erfassen.
 struct HeuteView: View {
-    /// Ein Wert des Tages für eine Kachel.
-    private struct Wert: Identifiable {
-        let kennzahl: Kennzahl
-        let wert: String
-
-        var id: String { kennzahl.rawValue }
-    }
-
     @EnvironmentObject private var zustand: AppZustand
     @ObservedObject private var schlange = Warteschlange.shared
     @State private var tag: Tagesueberblick?
+    /// Die 7 Tage bis zum angezeigten, für die kleinen Verläufe.
+    @State private var woche: Tagesverlauf?
+    @State private var bilanz: Energiebilanz?
     @State private var traegtGewichtEin = false
     @State private var standVon: Date?
     @State private var fehler: String?
@@ -162,29 +143,37 @@ struct HeuteView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if let tag {
-                        kalorien(tag)
+                        NavigationLink {
+                            KalorienView().alsUnterseite()
+                        } label: {
+                            Kalorienwidget(essen: tag.essen, leerText: gewaehlt == Kalendertag.heute()
+                                           ? "Heute ist noch nichts eingetragen." : "An diesem Tag ist nichts eingetragen.")
+                        }
+                        .buttonStyle(.plain)
+                        .allowsHitTesting(!zustand.demo)
+                        if let bilanz, bilanz.hatGewicht {
+                            NavigationLink {
+                                EnergieView().alsUnterseite()
+                            } label: {
+                                Gewichtswidget(bilanz: bilanz)
+                            }
+                            .buttonStyle(.plain)
+                        }
                         LazyVGrid(columns: spalten, spacing: Abstand.kachel) {
-                            ForEach(werte(tag)) { wert in
+                            ForEach(kennzahlen(tag)) { kennzahl in
                                 NavigationLink {
-                                    KennzahlView(kennzahl: wert.kennzahl)
+                                    KennzahlView(kennzahl: kennzahl)
                                         .alsUnterseite()
                                 } label: {
-                                    Kachel(name: wert.kennzahl.name, wert: wert.wert, symbol: wert.kennzahl.symbol,
-                                           farbe: wert.kennzahl.farbe, oeffnet: true)
+                                    Kennzahlwidget(kennzahl: kennzahl, wert: tageswert(kennzahl, tag).map(kennzahl.text) ?? "–",
+                                                   zusatz: schnittText(kennzahl), verlauf: wochenwerte(kennzahl, tag))
                                 }
                                 .buttonStyle(.plain)
                             }
-                            if !zustand.demo {
-                                NavigationLink {
-                                    KalorienView()
-                                        .alsUnterseite()
-                                } label: {
-                                    Kachel(name: "Gewicht und Ziel",
-                                           wert: tag.koerper?.gewicht.map { Gewichtstext.kg($0.kg) } ?? "eintragen",
-                                           symbol: "scalemass", farbe: .gesundheit, oeffnet: true)
-                                }
-                                .buttonStyle(.plain)
-                            }
+                        }
+                        if let wetter = tag.vorhersage?.heute?.text {
+                            Textwidget(name: "Wetter, Rest des Tages", text: wetter, symbol: "cloud.sun", farbe: .wetter,
+                                       oeffnet: false)
                         }
                         if let standVon {
                             Text("Server nicht erreichbar. Stand von \(standVon.formatted(date: .abbreviated, time: .shortened)).")
@@ -241,63 +230,76 @@ struct HeuteView: View {
             .refreshable {
                 await schlange.senden(alle: true)
                 await laden()
+                await verlaufLaden()
             }
             .task(id: gewaehlt) { await laden() }
+            .task(id: gewaehlt) { await verlaufLaden() }
             .onChange(of: schlange.neuesAmServer) {
-                Task { await laden() }
-            }
-        }
-    }
-
-    private func kalorien(_ tag: Tagesueberblick) -> some View {
-        VStack(alignment: .leading, spacing: Abstand.eng) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(Zahl.kcal(tag.essen?.summe?.kcal))
-                    .font(.title.bold().monospacedDigit())
-                Spacer()
-                if let ziel = tag.essen?.ziel {
-                    Text("Ziel \(Zahl.kcal(ziel.kcal))")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Color.text2)
+                Task {
+                    await laden()
+                    await verlaufLaden()
                 }
             }
-            if let ziel = tag.essen?.ziel {
-                ProgressView(value: Kalorientext.anteil(gegessen: tag.essen?.summe?.kcal, ziel: ziel.kcal))
-                    .tint(Color.essen)
-                Text(Kalorientext.offen(gegessen: tag.essen?.summe?.kcal, ziel: ziel.kcal))
-                    .font(.footnote)
-                    .foregroundStyle(Color.text2)
-            } else {
-                Text((tag.essen?.anzahl ?? 0) == 0 ? (gewaehlt == Kalendertag.heute() ? "Heute ist noch nichts eingetragen." : "An diesem Tag ist nichts eingetragen.") : "Noch kein Kalorienziel festgelegt.")
-                    .font(.footnote)
-                    .foregroundStyle(Color.text2)
-            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .alsFlaeche()
-        .accessibilityElement(children: .combine)
     }
 
-    /// Nur Werte, die es an dem Tag gibt. Was fehlt, nimmt keinen Platz weg.
-    private func werte(_ tag: Tagesueberblick) -> [Wert] {
-        var liste: [Wert] = []
-        let uebersicht = tag.uebersicht
-        if let schritte = uebersicht?.schritte {
-            liste.append(Wert(kennzahl: .schritte, wert: Kennzahl.schritte.text(schritte)))
+    /// Kacheln mit einem Wert an diesem Tag oder in der Woche davor. Was es gar nicht gibt, nimmt keinen Platz weg.
+    private func kennzahlen(_ tag: Tagesueberblick) -> [Kennzahl] {
+        [Kennzahl.schritte, .schlaf, .strecke, .stockwerke, .pcZeit].filter {
+            tageswert($0, tag) != nil || woche?.schnitt($0) != nil
         }
-        if let strecke = uebersicht?.strecke {
-            liste.append(Wert(kennzahl: .strecke, wert: Kennzahl.strecke.text(strecke)))
+    }
+
+    private func tageswert(_ kennzahl: Kennzahl, _ tag: Tagesueberblick) -> Double? {
+        switch kennzahl {
+        case .schritte: return tag.uebersicht?.schritte
+        case .strecke: return tag.uebersicht?.strecke
+        case .stockwerke: return tag.uebersicht?.stockwerke
+        case .schlaf: return tag.uebersicht?.schlaf?.minuten
+        case .pcZeit:
+            guard let minuten = tag.uebersicht?.pcMinuten, minuten > 0 else { return nil }
+            return minuten
+        case .gehtempo, .schrittlaenge: return nil
         }
-        if let stockwerke = uebersicht?.stockwerke {
-            liste.append(Wert(kennzahl: .stockwerke, wert: Kennzahl.stockwerke.text(stockwerke)))
+    }
+
+    /// Die letzten 7 Tage bis zum angezeigten. Der letzte Wert kommt aus der Übersicht, damit Zahl und Säule passen.
+    private func wochenwerte(_ kennzahl: Kennzahl, _ tag: Tagesueberblick) -> [Double?] {
+        let davor: [Double?] = (woche?.tage ?? []).dropLast().map { kennzahl.wert($0) }
+        let fehlend: [Double?] = Array(repeating: nil, count: max(0, 6 - davor.count))
+        return fehlend + davor + [tageswert(kennzahl, tag)]
+    }
+
+    private func schnittText(_ kennzahl: Kennzahl) -> String {
+        guard let schnitt = woche?.schnitt(kennzahl) else { return "noch kein Vergleich" }
+        return "Ø 7 Tage \(kennzahl.text(schnitt.wert))"
+    }
+
+    /// Verlauf der Woche und Gewicht. Fehlt etwas davon, bleibt die Übersicht trotzdem stehen.
+    private func verlaufLaden() async {
+        if zustand.demo {
+            woche = Tagesverlauf.demo(tage: 7)
+            bilanz = Energiebilanz.demo(tage: 30)
+            return
         }
-        if let minuten = uebersicht?.schlaf?.minuten {
-            liste.append(Wert(kennzahl: .schlaf, wert: Kennzahl.schlaf.text(minuten)))
+        let gewaehlt = self.gewaehlt
+        if woche?.bis != gewaehlt { woche = nil }
+        if bilanz?.bis != gewaehlt { bilanz = nil }
+        let neueWoche = await holen(Tagesverlauf.self, "/api/dashboard/verlauf?tage=7&bis=\(gewaehlt)", "woche-\(gewaehlt)")
+        guard !Task.isCancelled, gewaehlt == self.gewaehlt else { return }
+        withAnimation(.snappy) { woche = neueWoche }
+        let neueBilanz = await holen(Energiebilanz.self, "/api/koerper/bilanz?tage=30&bis=\(gewaehlt)", "bilanz-\(gewaehlt)")
+        guard !Task.isCancelled, gewaehlt == self.gewaehlt else { return }
+        withAnimation(.snappy) { bilanz = neueBilanz }
+    }
+
+    /// Vom Server, sonst der gemerkte Stand.
+    private func holen<T: Codable>(_ typ: T.Type, _ pfad: String, _ merkname: String) async -> T? {
+        if let neu = try? await zustand.api().lesen(typ, "GET", pfad) {
+            schlange.merken(neu, als: merkname)
+            return neu
         }
-        if let minuten = uebersicht?.pcMinuten, minuten > 0 {
-            liste.append(Wert(kennzahl: .pcZeit, wert: Kennzahl.pcZeit.text(minuten)))
-        }
-        return liste
+        return schlange.gemerkt(typ, merkname)?.0
     }
 
     private func laden() async {

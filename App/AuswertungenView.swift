@@ -1,82 +1,97 @@
 import Charts
 import SwiftUI
 
-/// Der Tab „Auswertungen“: Gesundheit und PC-Zeit im Verlauf. Jede Zeile führt zur Kennzahl mit Diagramm.
+/// Der Tab „Auswertungen“: Kacheln mit kleinem Verlauf. Jede führt zur Kennzahl mit großem Diagramm.
 struct AuswertungenView: View {
     @EnvironmentObject private var zustand: AppZustand
     @ObservedObject private var schlange = Warteschlange.shared
+    @State private var bilanz: Energiebilanz?
     @State private var verlauf: Tagesverlauf?
     @State private var standVon: Date?
     @State private var fehler: String?
 
     private static let tage = 30
+    private let spalten = [GridItem(.flexible(), spacing: Abstand.kachel), GridItem(.flexible(), spacing: Abstand.kachel)]
 
     var body: some View {
         NavigationStack {
-            AppListe {
-                if zustand.demo {
-                    Section {
+            ScrollView {
+                VStack(spacing: Abstand.kachel) {
+                    if zustand.demo {
                         Label("Demo: ausgedachte Daten, kein Server", systemImage: "theatermasks")
+                            .font(.footnote)
                             .foregroundStyle(Color.text2)
                     }
-                }
-                Section {
                     NavigationLink {
-                        RueckblickView()
-                            .alsUnterseite()
+                        EnergieView().alsUnterseite()
                     } label: {
-                        HStack(spacing: Abstand.kachel) {
-                            Image(systemName: "calendar")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(Color.text2)
-                                .frame(width: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Rückblick")
-                                Text("Woche oder Monat im Vergleich")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.text3)
-                            }
+                        if let bilanz {
+                            Gewichtswidget(bilanz: bilanz)
+                        } else {
+                            Textwidget(name: "Gewicht und Kalorien", text: "Verlauf, Bilanz und Prognose",
+                                       symbol: "scalemass", farbe: .gesundheit)
                         }
                     }
-                }
-                if let verlauf {
-                    let gesundheit = Kennzahl.gesundheit.filter { verlauf.schnitt($0) != nil }
-                    if !gesundheit.isEmpty {
-                        Section("Gesundheit") {
-                            ForEach(gesundheit) { kennzahl in
-                                zeile(kennzahl, verlauf)
-                            }
-                        }
-                    }
-                    if verlauf.schnitt(.pcZeit) != nil {
-                        Section("PC-Zeit") {
-                            zeile(.pcZeit, verlauf)
-                        }
-                    }
-                    if gesundheit.isEmpty && verlauf.schnitt(.pcZeit) == nil {
-                        Section {
-                            Text("In den letzten \(Self.tage) Tagen gibt es keine Daten zu Gesundheit oder PC-Zeit.")
-                                .foregroundStyle(Color.text2)
-                        }
-                    } else {
-                        Section {
-                        } footer: {
-                            Text(fusszeile)
-                        }
-                    }
-                } else if let fehler {
-                    Section {
+                    if let verlauf {
+                        kacheln(verlauf)
+                    } else if let fehler {
                         Label(fehler, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(Color.warnung)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ProgressView()
+                            .padding(.vertical, Abstand.abschnitt)
                     }
-                } else {
-                    Section { ProgressView() }
+                    NavigationLink {
+                        RueckblickView().alsUnterseite()
+                    } label: {
+                        Textwidget(name: "Rückblick", text: "Woche oder Monat im Vergleich", symbol: "calendar")
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, Abstand.rand)
+                .padding(.vertical, Abstand.kachel)
+            }
+            .background(Color.grund)
+            .navigationTitle("Auswertungen")
+            .refreshable {
+                await laden()
+                await bilanzLaden()
+            }
+            .task { await laden() }
+            .task { await bilanzLaden() }
+        }
+    }
+
+    @ViewBuilder
+    private func kacheln(_ verlauf: Tagesverlauf) -> some View {
+        let vorhanden = Kennzahl.allCases.filter { verlauf.schnitt($0) != nil }
+        if vorhanden.isEmpty {
+            Text("In den letzten \(Self.tage) Tagen gibt es keine Daten zu Gesundheit oder PC-Zeit.")
+                .foregroundStyle(Color.text2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            LazyVGrid(columns: spalten, spacing: Abstand.kachel) {
+                ForEach(vorhanden) { kennzahl in
+                    NavigationLink {
+                        KennzahlView(kennzahl: kennzahl).alsUnterseite()
+                    } label: {
+                        kachel(kennzahl, verlauf)
+                    }
                 }
             }
-            .navigationTitle("Auswertungen")
-            .refreshable { await laden() }
-            .task { await laden() }
+            Text(fusszeile)
+                .font(.footnote)
+                .foregroundStyle(Color.text2)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func kachel(_ kennzahl: Kennzahl, _ verlauf: Tagesverlauf) -> some View {
+        let schnitt = verlauf.schnitt(kennzahl).map { "Ø \(kennzahl.text($0.wert))" }
+        let woche = verlauf.letzteWoche(kennzahl).map { "letzte 7 Tage \(kennzahl.text($0))" }
+        return Kennzahlwidget(kennzahl: kennzahl, wert: schnitt ?? "–", zusatz: woche ?? "letzte 7 Tage keine Daten",
+                              verlauf: verlauf.tage.map { kennzahl.wert($0) })
     }
 
     private var fusszeile: String {
@@ -87,24 +102,17 @@ struct AuswertungenView: View {
         return text
     }
 
-    private func zeile(_ kennzahl: Kennzahl, _ verlauf: Tagesverlauf) -> some View {
-        NavigationLink {
-            KennzahlView(kennzahl: kennzahl)
-                .alsUnterseite()
-        } label: {
-            HStack(spacing: Abstand.kachel) {
-                Image(systemName: kennzahl.symbol)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(kennzahl.farbe)
-                    .frame(width: 28)
-                Text(kennzahl.name)
-                Spacer(minLength: Abstand.eng)
-                if let schnitt = verlauf.schnitt(kennzahl) {
-                    Text("Ø \(kennzahl.text(schnitt.wert))")
-                        .monospacedDigit()
-                        .foregroundStyle(Color.text2)
-                }
-            }
+    private func bilanzLaden() async {
+        if zustand.demo {
+            bilanz = Energiebilanz.demo(tage: 60)
+            return
+        }
+        // Derselbe Zeitraum wie auf der Seite dahinter, damit sie auch ohne Server etwas zeigt.
+        if let neu = try? await zustand.api().lesen(Energiebilanz.self, "GET", "/api/koerper/bilanz?tage=60") {
+            bilanz = neu
+            schlange.merken(neu, als: "bilanz-60")
+        } else if bilanz == nil {
+            bilanz = schlange.gemerkt(Energiebilanz.self, "bilanz-60")?.0
         }
     }
 

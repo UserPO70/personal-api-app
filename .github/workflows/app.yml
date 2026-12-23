@@ -38,6 +38,16 @@ jobs:
           set -o pipefail
           xcodebuild test -project PersonalAPI.xcodeproj -scheme PersonalAPI             -destination "id=$ziel" | grep -E "error:|warning: unre|Test Case|Executed|\*\* TEST|BUILD" | tail -n 60
 
+      # Bilder aus der Demo (ausgedachte Daten), siehe Tests/BildschirmTests.swift.
+      - name: Bildschirmfotos aufheben
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bildschirme
+          path: /tmp/personal-api-bildschirme
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Signieren und zu TestFlight hochladen
         if: startsWith(github.ref, 'refs/tags/beta-') || startsWith(github.ref, 'refs/tags/probe-')
         env:

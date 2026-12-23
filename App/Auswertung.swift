@@ -54,6 +54,12 @@ struct Tagesverlauf: Codable, Equatable {
         return (werte.reduce(0, +) / Double(werte.count), werte.count)
     }
 
+    /// Durchschnitt der letzten 7 Tage des Zeitraums, ohne Wert nil.
+    func letzteWoche(_ kennzahl: Kennzahl) -> Double? {
+        let werte = tage.suffix(7).compactMap { kennzahl.wert($0) }
+        return werte.isEmpty ? nil : werte.reduce(0, +) / Double(werte.count)
+    }
+
     /// Bereich der Wertachse, in der Einheit des Diagramms. Summen beginnen bei 0; Tempo und Schrittlänge
     /// bekommen etwas Luft um ihre Werte, sonst sähe jeder Tag gleich aus.
     func achse(_ kennzahl: Kennzahl) -> ClosedRange<Double> {

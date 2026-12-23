@@ -417,7 +417,7 @@ struct EnergieView: View {
             if let kcal = bilanz.verbrauch.kcal {
                 Text(verbrauchText(kcal, gemessen: bilanz.verbrauch.quelle == "gemessen"))
             }
-            Text("7.700 kcal entsprechen etwa 1 kg. Es zählen nur Tage mit mindestens zwei Mahlzeiten. Wasser lässt das Gewicht von Tag zu Tag um 1 bis 2 kg schwanken, und Kalorien aus Fotos sind selbst Schätzungen. Radfahren, Krafttraining und Schwimmen fehlen in der Bewegung.")
+            Text("7.700 kcal entsprechen etwa 1 kg. Es zählen nur Tage mit mindestens zwei Mahlzeiten und Tage, bei denen du unter „Essen“ bestätigt hast, dass es alles war. Wasser lässt das Gewicht von Tag zu Tag um 1 bis 2 kg schwanken, und Kalorien aus Fotos sind selbst Schätzungen. Radfahren, Krafttraining und Schwimmen fehlen in der Bewegung.")
             Text("Eine Schätzung, keine medizinische Beratung.")
         }
         .font(.footnote)

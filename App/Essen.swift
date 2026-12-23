@@ -131,6 +131,20 @@ struct Essenstag: Codable, Equatable {
     var anzahl: Int
     var summe: Naehrwerte?
     var mahlzeiten: [Mahlzeit]
+    /// Von Hand bestätigt: Das war alles. Ohne das zählt ein Tag erst ab zwei Mahlzeiten in den Auswertungen.
+    /// `nil`, wenn der Server das noch nicht kennt.
+    var bestaetigt: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case tag, anzahl, summe, mahlzeiten
+        case bestaetigt = "vollstaendig_bestaetigt"
+    }
+
+    /// Fragt die Seite nach, ob das alles war? Bei einer Mahlzeit immer, ganz ohne erst, wenn der Tag vorbei ist.
+    func fragtNachAllem(heute: String) -> Bool {
+        guard let bestaetigt else { return false }
+        return bestaetigt || mahlzeiten.count == 1 || (mahlzeiten.isEmpty && tag < heute)
+    }
 
     /// Der laufende Essenstag: Bis 4 Uhr früh zählt noch der Tag davor (wie am Server).
     static func heute(jetzt: Date = Date(), kalender: Calendar = .current) -> String {

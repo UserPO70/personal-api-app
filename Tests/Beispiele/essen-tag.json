@@ -7,6 +7,7 @@
  "status": 200,
  "medientyp": "application/json",
  "antwort": {
+  "vollstaendig_bestaetigt": false,
   "tag": "2026-03-15",
   "anzahl": 5,
   "essensfenster": {

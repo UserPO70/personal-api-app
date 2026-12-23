@@ -9,6 +9,7 @@ struct EssenView: View {
     private var gewaehlt: String { zustand.tagauswahl.tag(heute: Essenstag.heute()) }
     /// Der Tag, der sich zuletzt nicht laden ließ.
     @State private var nichtLadbar: String?
+    @State private var bestaetigungFehler: String?
     @State private var standVon: Date?
     /// Läuft mit, damit „Eben erfasst“ nach 30 Minuten von selbst verschwindet.
     @State private var jetzt = Date()
@@ -52,6 +53,9 @@ struct EssenView: View {
                         .listRowBackground(Color.clear)
                 }
                 essenstag
+                if let tag, tag.tag == gewaehlt, standVon == nil, tag.fragtNachAllem(heute: Essenstag.heute()) {
+                    vollstaendig(tag)
+                }
             }
             .navigationTitle("Essen")
             .refreshable {
@@ -246,6 +250,34 @@ struct EssenView: View {
             } else {
                 Text("Geschätzte Werte können um 20 bis 30 % abweichen.")
             }
+        }
+    }
+
+    /// Eine einzelne Mahlzeit kann auch heißen, dass der Rest nicht erfasst ist. Das weiß nur, wer gegessen hat.
+    private func vollstaendig(_ tag: Essenstag) -> some View {
+        Section {
+            Toggle(tag.mahlzeiten.isEmpty ? "An diesem Tag nichts gegessen" : "Das war alles an diesem Tag", isOn: Binding(
+                get: { tag.bestaetigt == true },
+                set: { an in Task { await bestaetigen(tag.tag, an) } }))
+            if let bestaetigungFehler {
+                Label(bestaetigungFehler, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(Color.warnung)
+            }
+        } footer: {
+            Text("Eingeschaltet zählt der Tag in Bilanz, Prognose und Auswertungen mit dem, was eingetragen ist. Sonst bleibt er außen vor, weil vielleicht etwas fehlt.")
+        }
+    }
+
+    private func bestaetigen(_ name: String, _ an: Bool) async {
+        // Gleich zeigen; klappt es nicht, springt der Schalter zurück.
+        if tag?.tag == name { tag?.bestaetigt = an }
+        do {
+            _ = try await zustand.api().daten("PUT", "/api/essen/tag/\(name)/vollstaendig?wert=\(an)")
+            bestaetigungFehler = nil
+        } catch {
+            if tag?.tag == name { tag?.bestaetigt = !an }
+            bestaetigungFehler = "Das geht nur, wenn der Server erreichbar ist: \(Api.text(error))"
         }
     }
 

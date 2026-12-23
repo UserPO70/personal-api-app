@@ -29,6 +29,7 @@ final class EssenTests: XCTestCase {
         let tag = try beispiel("essen-tag", Essenstag.self).antwort
         XCTAssertEqual(tag.tag, "2026-03-15")
         XCTAssertEqual(tag.anzahl, 5)
+        XCTAssertEqual(tag.bestaetigt, false)
         XCTAssertEqual(tag.summe?.kcal, 1777)
         XCTAssertEqual(tag.mahlzeiten.first?.uhrzeit, "08:00")
         XCTAssertEqual(tag.mahlzeiten.first?.titel, "Test-Müsli Beere (Testmarke)")

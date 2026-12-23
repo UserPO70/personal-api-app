@@ -39,3 +39,19 @@ final class EnergiebilanzTests: XCTestCase {
         XCTAssertNil(verlauf.letzteWoche(.schlaf))
     }
 }
+
+final class VollstaendigTests: XCTestCase {
+    private func tag(_ mahlzeiten: Int, bestaetigt: Bool?) -> Essenstag {
+        let liste = (0..<mahlzeiten).map { Mahlzeit(id: $0, bestandteile: []) }
+        return Essenstag(tag: "2026-03-14", anzahl: mahlzeiten, summe: nil, mahlzeiten: liste, bestaetigt: bestaetigt)
+    }
+
+    func testFragtNurWennUnklarIstObAllesErfasstIst() {
+        XCTAssertTrue(tag(1, bestaetigt: false).fragtNachAllem(heute: "2026-03-14"))
+        XCTAssertFalse(tag(0, bestaetigt: false).fragtNachAllem(heute: "2026-03-14"))   // der Tag läuft noch
+        XCTAssertTrue(tag(0, bestaetigt: false).fragtNachAllem(heute: "2026-03-15"))
+        XCTAssertFalse(tag(2, bestaetigt: false).fragtNachAllem(heute: "2026-03-15"))
+        XCTAssertTrue(tag(2, bestaetigt: true).fragtNachAllem(heute: "2026-03-15"))     // zurücknehmen geht immer
+        XCTAssertFalse(tag(1, bestaetigt: nil).fragtNachAllem(heute: "2026-03-15"))     // älterer Server
+    }
+}

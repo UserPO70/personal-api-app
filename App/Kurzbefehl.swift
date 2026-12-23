@@ -45,7 +45,7 @@ struct FahrtAufzeichnen: AppIntent {
         guard standort.an else {
             return .result(dialog: "Die Standortaufzeichnung ist in der App ausgeschaltet.")
         }
-        standort.fahrtStarten()
+        standort.fahrtStarten(grund: "Kurzbefehl")
         return .result(dialog: "Die Fahrt wird aufgezeichnet.")
     }
 }
@@ -58,7 +58,7 @@ struct FahrtBeenden: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        Standort.shared.fahrtBeenden()
+        Standort.shared.fahrtBeenden(grund: "Kurzbefehl")
         return .result(dialog: "Die Fahrt ist beendet.")
     }
 }

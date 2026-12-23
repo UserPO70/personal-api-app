@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import SwiftUI
 
 /// Der gekoppelte Server. Der Schlüssel liegt getrennt im Schlüsselbund.
 struct Verbindung: Codable, Equatable {
@@ -70,8 +71,17 @@ final class AppZustand: ObservableObject {
         didSet { UserDefaults.standard.set(zustimmung.rawValue, forKey: Zustimmung.ablage) }
     }
 
+    /// Der angezeigte Tag, für alle Tabs derselbe. Nach einem Neustart der App wieder heute.
+    @Published var tagauswahl = Tagauswahl()
+
     init() {
         verbindung = Self.gespeichert()
+    }
+
+    /// Für `TagWahl`. `heute` ist der laufende Tag des Bereichs.
+    func tagBinding(heute: String) -> Binding<String> {
+        Binding(get: { self.tagauswahl.tag(heute: heute) },
+                set: { self.tagauswahl.waehlen($0, heute: heute) })
     }
 
     /// Auch ohne Oberfläche lesbar, etwa aus einem Kurzbefehl.

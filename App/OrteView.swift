@@ -8,7 +8,8 @@ struct OrteView: View {
     @ObservedObject private var schlange = Warteschlange.shared
     @ObservedObject private var fahrtenbuch = Fahrtenbuch.shared
     @ObservedObject private var standort = Standort.shared
-    @State private var tag = Kalendertag.heute()
+    /// Der angezeigte Tag, für alle Tabs derselbe.
+    private var tag: String { zustand.tagauswahl.tag(heute: Kalendertag.heute()) }
     @State private var ortstag: Ortstag?
     @State private var standVon: Date?
     @State private var fehler: String?
@@ -28,7 +29,7 @@ struct OrteView: View {
                     }
                 }
                 Section {
-                    TagWahl(tag: $tag, heute: Kalendertag.heute())
+                    TagWahl(tag: zustand.tagBinding(heute: Kalendertag.heute()), heute: Kalendertag.heute())
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -248,20 +249,28 @@ struct OrteView: View {
     // MARK: Laden
 
     private func laden() async {
+        let tag = self.tag
         if zustand.demo {
             ortstag = Ortstag.demo(tag: tag)
             return
+        }
+        // Nie den Ablauf eines anderen Tages unter dem neuen Datum zeigen.
+        if ortstag?.tag != tag {
+            ortstag = nil
+            standVon = nil
+            fehler = nil
         }
         let merkname = "orte-\(tag)"
         await bekannteLaden()
         do {
             let neu = try await zustand.api().lesen(Ortstag.self, "GET", "/api/dashboard/karte?tag=\(tag)")
+            schlange.merken(neu, als: merkname)
+            guard tag == self.tag else { return }
             ortstag = neu
             standVon = nil
             fehler = nil
-            schlange.merken(neu, als: merkname)
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled || tag != self.tag { return }
             if let (alt, wann) = schlange.gemerkt(Ortstag.self, merkname) {
                 ortstag = alt
                 standVon = wann

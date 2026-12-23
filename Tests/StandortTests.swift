@@ -81,6 +81,66 @@ final class StandortTests: XCTestCase {
         XCTAssertTrue(Standortregel.probeErlaubt(seitLetzter: 900))
     }
 
+    /// Zuhause springt der Ort zwischen grobem Funkmast und WLAN: Das ist kein Tempo.
+    func testOrtssprungIstKeinTempo() {
+        XCTAssertNil(Standortregel.tempo(gemessen: -1, genauigkeit: 65, genauigkeitVorher: 1500, meter: 1000, sekunden: 60))
+        XCTAssertNotNil(Standortregel.tempo(gemessen: -1, genauigkeit: 65, genauigkeitVorher: 65, meter: 1000, sekunden: 60))
+    }
+
+    func testAlteUndUngenaueMessungenBelegenNichts() {
+        XCTAssertTrue(Standortregel.istFrisch(alter: 2))
+        XCTAssertFalse(Standortregel.istFrisch(alter: 300))
+        XCTAssertTrue(Standortregel.verlaesslich(genauigkeit: 8, tempoGenauigkeit: 0.5))
+        XCTAssertFalse(Standortregel.verlaesslich(genauigkeit: 65, tempoGenauigkeit: 0.5))
+        XCTAssertFalse(Standortregel.verlaesslich(genauigkeit: 8, tempoGenauigkeit: -1))
+        XCTAssertFalse(Standortregel.verlaesslich(genauigkeit: 8, tempoGenauigkeit: 9))
+    }
+
+    func testFahrtBrauchtMehrereMessungenUndStrecke() {
+        let null = Date(timeIntervalSince1970: 1_773_559_800)
+        // 0,001 Grad Breite sind rund 111 m.
+        var fahrt = Fahrtnachweis()
+        XCTAssertFalse(fahrt.neu(kmh: 40, zeit: null, lat: 50, lon: 8))
+        XCTAssertFalse(fahrt.neu(kmh: 40, zeit: null + 5, lat: 50.0005, lon: 8))
+        XCTAssertTrue(fahrt.neu(kmh: 40, zeit: null + 11, lat: 50.0011, lon: 8))
+        // Falsches Tempo am selben Fleck.
+        var ruhe = Fahrtnachweis()
+        for i in 0..<30 { XCTAssertFalse(ruhe.neu(kmh: 40, zeit: null + Double(i), lat: 50, lon: 8)) }
+        // Einzelne Ausreißer mit langer Pause dazwischen.
+        var einzeln = Fahrtnachweis()
+        for i in 0..<5 {
+            XCTAssertFalse(einzeln.neu(kmh: 40, zeit: null + Double(i) * 90, lat: 50 + Double(i) * 0.002, lon: 8))
+        }
+        // Zu Fuß.
+        var fuss = Fahrtnachweis()
+        for i in 0..<5 { XCTAssertFalse(fuss.neu(kmh: 5, zeit: null + Double(i) * 30, lat: 50 + Double(i) * 0.001, lon: 8)) }
+    }
+
+    func testProbeOhneBewegungEndetFrueher() {
+        XCTAssertFalse(Standortregel.probeVorbei(seitBeginn: 30, weitester: 10))
+        XCTAssertTrue(Standortregel.probeVorbei(seitBeginn: 60, weitester: 10))
+        XCTAssertFalse(Standortregel.probeVorbei(seitBeginn: 60, weitester: 80))
+        XCTAssertFalse(Standortregel.probeVorbei(seitBeginn: 60, weitester: nil))
+        XCTAssertTrue(Standortregel.probeErlaubt(seitLetzter: 300, wegenTempo: true))
+        XCTAssertFalse(Standortregel.probeErlaubt(seitLetzter: 300))
+    }
+
+    func testKreisPasstZurGenauigkeit() {
+        XCTAssertEqual(Standortregel.zaunRadius(genauigkeit: 20), 150)
+        XCTAssertEqual(Standortregel.zaunRadius(genauigkeit: 300), 600)
+        XCTAssertNil(Standortregel.zaunRadius(genauigkeit: 1500))
+        XCTAssertNil(Standortregel.zaunRadius(genauigkeit: -1))
+        // Grober Ort in der Nähe verschiebt den engen Kreis nicht, ein genauer oder weit entfernter schon.
+        XCTAssertTrue(Standortregel.zaunBehalten(meterVomZaun: 400, zaunRadius: 150, genauigkeit: 400))
+        XCTAssertFalse(Standortregel.zaunBehalten(meterVomZaun: 400, zaunRadius: 150, genauigkeit: 20))
+        XCTAssertFalse(Standortregel.zaunBehalten(meterVomZaun: 3000, zaunRadius: 150, genauigkeit: 400))
+    }
+
+    func testOrtssprungHaeltFahrtNichtAmLaufen() {
+        XCTAssertFalse(Standortregel.istBewegung(meterProSekunde: -1, meterVomAnker: 120, genauigkeit: 80))
+        XCTAssertTrue(Standortregel.istBewegung(meterProSekunde: -1, meterVomAnker: 200, genauigkeit: 80))
+    }
+
     func testWartezeitNachFehlversuchen() {
         XCTAssertEqual(Standortregel.wartezeit(fehlversuche: 0), 0)
         XCTAssertEqual(Standortregel.wartezeit(fehlversuche: 1), 300)

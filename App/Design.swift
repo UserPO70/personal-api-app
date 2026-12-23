@@ -183,12 +183,44 @@ enum Kalendertag {
     }
 }
 
-/// Tag zurück, Name des Tages, Tag vor: oben in „Essen“ und „Orte“. In die Zukunft geht es nicht.
+/// Der Tag, den alle Tabs gemeinsam anzeigen. „Heute“ steht als `nil` darin, nicht als Datum: So läuft es um
+/// Mitternacht mit, und beim Essen gilt weiter der Essenstag (bis 4 Uhr früh noch der Vortag).
+struct Tagauswahl: Equatable {
+    private(set) var tag: String?
+    private var gewaehltAm: String?
+
+    /// `heute` ist der laufende Tag des Bereichs.
+    func tag(heute: String) -> String {
+        min(tag ?? heute, heute)
+    }
+
+    mutating func waehlen(_ neu: String, heute: String, kalendertag: String = Kalendertag.heute()) {
+        tag = neu >= heute ? nil : neu
+        gewaehltAm = kalendertag
+    }
+
+    /// Beim Öffnen der App: Eine Wahl von gestern gilt nicht mehr.
+    mutating func auffrischen(kalendertag: String = Kalendertag.heute()) {
+        if gewaehltAm != kalendertag { tag = nil }
+    }
+}
+
+/// Tag zurück, Name des Tages, Tag vor: oben in „Heute“, „Essen“ und „Orte“. In die Zukunft geht es nicht.
 struct TagWahl: View {
     @Binding var tag: String
     let heute: String
+    /// Ohne eigene Fläche, für die Titelleiste.
+    var schlicht = false
 
     var body: some View {
+        if schlicht {
+            inhalt
+        } else {
+            inhalt.alsFlaeche(innen: Abstand.winzig, ecke: Ecke.feld)
+        }
+    }
+
+    private var inhalt: some View {
         HStack(spacing: Abstand.eng) {
             Button {
                 tag = Kalendertag.verschoben(tag, um: -1)
@@ -212,6 +244,5 @@ struct TagWahl: View {
             .accessibilityLabel("Tag danach")
         }
         .buttonStyle(.borderless)
-        .alsFlaeche(innen: Abstand.winzig, ecke: Ecke.feld)
     }
 }

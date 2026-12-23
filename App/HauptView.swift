@@ -36,6 +36,7 @@ struct HauptView: View {
         // Verlässlichster Zeitpunkt zum Nachsenden: wenn die App geöffnet wird.
         .onChange(of: phase) { _, neu in
             if neu == .active {
+                zustand.tagauswahl.auffrischen()
                 Task {
                     await Warteschlange.shared.senden()
                     await Gesundheit.shared.senden()
@@ -169,13 +170,16 @@ struct EinstellungenView: View {
                                 get: { standort.fahrtSeit != nil },
                                 set: { an in
                                     if an {
-                                        standort.fahrtStarten()
+                                        standort.fahrtStarten(grund: "Schalter in der App")
                                     } else {
-                                        standort.fahrtBeenden()
+                                        standort.fahrtBeenden(grund: "Schalter in der App", vonHand: true)
                                     }
                                 }))
                             if let seit = standort.fahrtSeit {
                                 LabeledContent("Fahrt läuft seit", value: seit.formatted(date: .omitted, time: .shortened))
+                            }
+                            if standort.automatisch, let bis = standort.sperreBis, bis > Date() {
+                                LabeledContent("Automatik pausiert bis", value: bis.formatted(date: .omitted, time: .shortened))
                             }
                             LabeledContent("Noch nicht gesendet", value: standort.wartend == 0 ? "nichts" : "\(standort.wartend) Punkte")
                             if let zuletzt = standort.zuletztGesendet {
@@ -190,7 +194,7 @@ struct EinstellungenView: View {
                     } header: {
                         Text("Standort")
                     } footer: {
-                        Text("Im Alltag meldet iOS größere Ortswechsel und Aufenthalte, das kostet kaum Akku. Mit „Fahrten selbst erkennen“ misst die App nach jedem Aufbruch drei Minuten lang genau; ab etwa 20 km/h wird daraus eine Fahrt, die genau aufgezeichnet wird und nach 5 Minuten Stillstand endet. Fahrrad und Bahn zählen dabei auch. Dafür braucht die App die Erlaubnis „Immer“. Die Punkte gehen an deinen eigenen Server, nie an Claude. Das ersetzt OwnTracks: Schalte es dort aus, sonst läuft beides doppelt.")
+                        Text("Im Alltag meldet iOS größere Ortswechsel und Aufenthalte, das kostet kaum Akku. Mit „Fahrten selbst erkennen“ misst die App nach jedem Aufbruch bis zu drei Minuten lang genau; ab etwa 20 km/h wird daraus eine Fahrt, die genau aufgezeichnet wird und nach 5 Minuten Stillstand endet. Beendest du sie hier von Hand, beginnt 30 Minuten lang keine von selbst. Fahrrad und Bahn zählen dabei auch. Dafür braucht die App die Erlaubnis „Immer“. Die Punkte gehen an deinen eigenen Server, nie an Claude. Das ersetzt OwnTracks: Schalte es dort aus, sonst läuft beides doppelt.")
                     }
                 }
                 Section {

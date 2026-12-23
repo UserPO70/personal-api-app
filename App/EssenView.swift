@@ -6,7 +6,9 @@ struct EssenView: View {
     @ObservedObject private var schlange = Warteschlange.shared
     @State private var tag: Essenstag?
     /// Der angezeigte Essenstag. Erfasst wird immer jetzt, egal welcher Tag gerade zu sehen ist.
-    @State private var gewaehlt = Essenstag.heute()
+    private var gewaehlt: String { zustand.tagauswahl.tag(heute: Essenstag.heute()) }
+    /// Der Tag, der sich zuletzt nicht laden ließ.
+    @State private var nichtLadbar: String?
     @State private var standVon: Date?
     /// Läuft mit, damit „Eben erfasst“ nach 30 Minuten von selbst verschwindet.
     @State private var jetzt = Date()
@@ -45,7 +47,7 @@ struct EssenView: View {
                     analysen
                 }
                 Section {
-                    TagWahl(tag: $gewaehlt, heute: Essenstag.heute())
+                    TagWahl(tag: zustand.tagBinding(heute: Essenstag.heute()), heute: Essenstag.heute())
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -230,9 +232,11 @@ struct EssenView: View {
                     }
                     .disabled(zustand.demo)
                 }
-            } else {
+            } else if nichtLadbar == gewaehlt {
                 Text("Der Tag lässt sich gerade nicht laden.")
                     .foregroundStyle(Color.text2)
+            } else {
+                ProgressView()
             }
         } header: {
             Text("Mahlzeiten")
@@ -259,19 +263,28 @@ struct EssenView: View {
             standVon = nil
             return
         }
+        let gewaehlt = self.gewaehlt
+        // Nie die Werte eines anderen Tages unter dem neuen Datum zeigen.
+        if tag?.tag != gewaehlt {
+            tag = nil
+            standVon = nil
+        }
         do {
             let neu = try await zustand.api().lesen(Essenstag.self, "GET", "/api/essen/tag?tag=\(gewaehlt)")
+            schlange.merken(neu, als: "essenstag-\(gewaehlt)")
+            guard gewaehlt == self.gewaehlt else { return }
             tag = neu
             standVon = nil
-            schlange.merken(neu, als: "essenstag-\(gewaehlt)")
+            nichtLadbar = nil
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled || gewaehlt != self.gewaehlt { return }
             if let (alt, wann) = schlange.gemerkt(Essenstag.self, "essenstag-\(gewaehlt)") {
                 tag = alt
                 standVon = wann
             } else {
                 tag = nil
                 standVon = nil
+                nichtLadbar = gewaehlt
             }
         }
     }

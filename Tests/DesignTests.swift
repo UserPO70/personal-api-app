@@ -36,6 +36,22 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(try farbe(.rand, dunkel: false, kontrast: true), try farbe(.text3, dunkel: false))
     }
 
+    /// Alle Tabs zeigen denselben Tag; „heute“ läuft mit und richtet sich nach dem Bereich.
+    func testTagauswahlGiltFuerAlleTabs() {
+        var auswahl = Tagauswahl()
+        XCTAssertEqual(auswahl.tag(heute: "2026-03-14"), "2026-03-14")
+        XCTAssertEqual(auswahl.tag(heute: "2026-03-13"), "2026-03-13")   // Essen vor 4 Uhr früh
+        auswahl.waehlen("2026-03-13", heute: "2026-03-14", kalendertag: "2026-03-14")
+        XCTAssertEqual(auswahl.tag(heute: "2026-03-14"), "2026-03-13")
+        auswahl.auffrischen(kalendertag: "2026-03-14")                    // am selben Tag bleibt die Wahl
+        XCTAssertEqual(auswahl.tag(heute: "2026-03-14"), "2026-03-13")
+        auswahl.auffrischen(kalendertag: "2026-03-15")                    // am nächsten Tag wieder heute
+        XCTAssertEqual(auswahl.tag(heute: "2026-03-15"), "2026-03-15")
+        // Bis heute vorgeblättert: kein festes Datum mehr.
+        auswahl.waehlen("2026-03-15", heute: "2026-03-15", kalendertag: "2026-03-15")
+        XCTAssertNil(auswahl.tag)
+    }
+
     /// Die Markierung in der Tab-Leiste folgt dem Finger, übergeht aber den Sprung beim Zurücksetzen der Seiten.
     @MainActor
     func testMarkierungFolgtDemFinger() {

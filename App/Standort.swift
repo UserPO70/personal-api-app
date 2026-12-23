@@ -75,16 +75,53 @@ enum Standortregel {
     static let probeDauer: TimeInterval = 3 * 60
     /// Nach einer Probe ohne Fahrt frühestens dann die nächste, sonst liefe beim Spazieren dauernd das GPS.
     static let probePause: TimeInterval = 15 * 60
+    /// Kürzer, wenn schon zwei grobe Punkte nach Fahrtempo aussehen.
+    static let probePauseTempo: TimeInterval = 5 * 60
+    /// Bewegt sich das iPhone in der Probe so lange kaum, war es kein Aufbruch (Ortssprung im Gebäude).
+    static let probeRuhe: TimeInterval = 60
+    static let probeRuheMeter = 50.0
+    /// Nur so genaue Messungen können belegen, dass gerade gefahren wird.
+    static let nachweisGenauigkeit = 50.0
+    static let nachweisTempoGenauigkeit = 3.0
+    /// Ältere Orte (iOS liefert beim Start oft noch einen gemerkten) sagen nichts über das Tempo jetzt.
+    static let hoechstalter: TimeInterval = 30
+    /// Von Hand beendet: So lange beginnt keine Fahrt von selbst.
+    static let sperre: TimeInterval = 30 * 60
+    /// Ungenauere Orte taugen nicht als Mitte des Kreises.
+    static let zaunGenauigkeit = 500.0
+
+    static func istFrisch(alter: TimeInterval) -> Bool {
+        abs(alter) <= hoechstalter
+    }
+
+    /// Taugt die Messung als Beleg für eine Fahrt? In Gebäuden meldet iOS gelegentlich ein falsches Tempo.
+    static func verlaesslich(genauigkeit: Double, tempoGenauigkeit: Double) -> Bool {
+        genauigkeit >= 0 && genauigkeit <= nachweisGenauigkeit
+            && tempoGenauigkeit >= 0 && tempoGenauigkeit <= nachweisTempoGenauigkeit
+    }
+
+    /// Radius des Kreises: bei grobem Ort größer, sonst läge das iPhone womöglich gleich außerhalb. `nil`: zu ungenau.
+    static func zaunRadius(genauigkeit: Double) -> Double? {
+        guard genauigkeit >= 0, genauigkeit <= zaunGenauigkeit else { return nil }
+        return max(zaunMeter, 2 * genauigkeit)
+    }
+
+    /// Ein grober Ort, der zum bisherigen, engeren Kreis passt, verschiebt ihn nicht.
+    static func zaunBehalten(meterVomZaun: Double, zaunRadius: Double, genauigkeit: Double) -> Bool {
+        guard genauigkeit >= 0 else { return true }
+        return 2 * genauigkeit > zaunRadius && meterVomZaun <= zaunRadius + genauigkeit
+    }
 
     /// Tempo in km/h: gemessen, wenn das iPhone eines liefert und der Ort genau genug ist, sonst aus zwei Punkten
     /// gerechnet. `nil`, wenn sich nichts Verlässliches sagen lässt.
-    static func tempo(gemessen: Double, genauigkeit: Double, meter: Double?, sekunden: Double?) -> Double? {
+    static func tempo(gemessen: Double, genauigkeit: Double, genauigkeitVorher: Double = 0,
+                      meter: Double?, sekunden: Double?) -> Double? {
         if gemessen >= 0, genauigkeit >= 0, genauigkeit <= fahrtGenauigkeit {
             return gemessen * 3.6
         }
         // Aus zwei Punkten nur, wenn sie weit genug auseinanderliegen, dass Messfehler keine Rolle spielen.
         guard let meter, let sekunden, sekunden >= 10, sekunden <= 900,
-              genauigkeit >= 0, meter >= max(300, 2 * genauigkeit) else { return nil }
+              genauigkeit >= 0, meter >= max(300, 2 * genauigkeit, 2 * genauigkeitVorher) else { return nil }
         return meter / sekunden * 3.6
     }
 
@@ -93,17 +130,20 @@ enum Standortregel {
         return kmh >= fahrtempoKmh && kmh <= hoechsttempoKmh
     }
 
-    static func probeVorbei(seitBeginn: TimeInterval) -> Bool {
-        seitBeginn >= probeDauer
+    /// `weitester`: größter Abstand vom ersten genauen Ort der Probe, `nil` ohne genauen Ort.
+    static func probeVorbei(seitBeginn: TimeInterval, weitester: Double? = nil) -> Bool {
+        if let weitester, weitester < probeRuheMeter, seitBeginn >= probeRuhe { return true }
+        return seitBeginn >= probeDauer
     }
 
-    static func probeErlaubt(seitLetzter: TimeInterval) -> Bool {
-        seitLetzter >= probePause
+    static func probeErlaubt(seitLetzter: TimeInterval, wegenTempo: Bool = false) -> Bool {
+        seitLetzter >= (wegenTempo ? probePauseTempo : probePause)
     }
 
-    /// `meterVomAnker`: Abstand zum Ort der letzten erkannten Bewegung.
-    static func istBewegung(meterProSekunde: Double, meterVomAnker: Double?) -> Bool {
-        meterProSekunde > bewegungMeterProSekunde || (meterVomAnker ?? 0) > bewegungMeter
+    /// `meterVomAnker`: Abstand zum Ort der letzten erkannten Bewegung. Bei grobem Ort muss er größer sein, sonst
+    /// hielten Ortssprünge im Gebäude die Fahrt am Laufen.
+    static func istBewegung(meterProSekunde: Double, meterVomAnker: Double?, genauigkeit: Double = 0) -> Bool {
+        meterProSekunde > bewegungMeterProSekunde || (meterVomAnker ?? 0) > max(bewegungMeter, 2 * genauigkeit)
     }
 
     static func fahrtZuEnde(seitBewegung: TimeInterval, seitBeginn: TimeInterval) -> Bool {
@@ -121,6 +161,39 @@ enum Standortregel {
     }
 }
 
+/// Belegt eine Fahrt: mehrere Messungen mit Fahrtempo hintereinander, zwischen denen das iPhone auch vorankommt.
+/// Ein einzelner Ausreißer reicht nicht.
+struct Fahrtnachweis {
+    static let messungen = 3
+    static let sekunden: TimeInterval = 10
+    static let meter = 100.0
+    /// Nach so langer Pause (Ampel) zählt es von vorn.
+    static let luecke: TimeInterval = 60
+
+    private var anzahl = 0
+    private var beginn: Date?
+    private var letzte: Date?
+    private var lat = 0.0
+    private var lon = 0.0
+
+    /// Nimmt eine verlässliche Messung auf. `true`, sobald die Fahrt belegt ist.
+    mutating func neu(kmh: Double?, zeit: Date, lat: Double, lon: Double) -> Bool {
+        guard Standortregel.istFahrtempo(kmh) else { return false }
+        if let beginn, let letzte, zeit.timeIntervalSince(letzte) <= Self.luecke {
+            anzahl += 1
+            self.letzte = zeit
+            return anzahl >= Self.messungen && zeit.timeIntervalSince(beginn) >= Self.sekunden
+                && Fahrtregel.abstand(self.lat, self.lon, lat, lon) >= Self.meter
+        }
+        anzahl = 1
+        beginn = zeit
+        letzte = zeit
+        self.lat = lat
+        self.lon = lon
+        return false
+    }
+}
+
 /// Zeichnet den Standort auf und schickt ihn an den eigenen Server. Ersetzt die OwnTracks-App.
 /// Im Alltag sparsam (iOS meldet größere Ortswechsel und Besuche), während einer Fahrt genau.
 @MainActor
@@ -131,6 +204,9 @@ final class Standort: NSObject, ObservableObject {
         static let an = "standort-an"
         static let fahrtSeit = "standort-fahrt-seit"
         static let ohneAutomatik = "standort-ohne-automatik"
+        static let bewegung = "standort-letzte-bewegung"
+        static let vonSelbst = "standort-fahrt-von-selbst"
+        static let sperreBis = "standort-sperre-bis"
     }
 
     private static let zaun = "letzter-ort"
@@ -147,9 +223,15 @@ final class Standort: NSObject, ObservableObject {
     @Published var automatisch = !UserDefaults.standard.bool(forKey: Ablage.ohneAutomatik) {
         didSet {
             UserDefaults.standard.set(!automatisch, forKey: Ablage.ohneAutomatik)
-            if !automatisch { probeBeenden() }
+            sperren(bis: nil)
+            if !automatisch {
+                probeBeenden()
+                if UserDefaults.standard.bool(forKey: Ablage.vonSelbst) { fahrtBeenden(grund: "Erkennung ausgeschaltet") }
+            }
         }
     }
+    /// Von Hand beendet: Bis dahin beginnt keine Fahrt von selbst.
+    @Published private(set) var sperreBis: Date?
     /// Läuft gerade die kurze genaue Messung, ob aus dem Aufbruch eine Fahrt wird?
     @Published private(set) var probeSeit: Date?
     @Published private(set) var wartend = 0
@@ -168,6 +250,11 @@ final class Standort: NSObject, ObservableObject {
     private var abfahrtsort: CLLocation?
     private var anker: CLLocation?
     private var letzteBewegung = Date()
+    private var bewegungGesichert = Date.distantPast
+    private var nachweis = Fahrtnachweis()
+    /// Erster genauer Ort der Probe und der größte Abstand davon.
+    private var probenort: CLLocation?
+    private var probeWeitester: Double?
     private var sendet = false
     private var fehlversuche = 0
     private var naechsterVersuch = Date.distantPast
@@ -181,7 +268,12 @@ final class Standort: NSObject, ObservableObject {
         }
         wartend = puffer.count
         let seit = UserDefaults.standard.double(forKey: Ablage.fahrtSeit)
-        if seit > 0 { fahrtSeit = Date(timeIntervalSince1970: seit) }
+        if seit > 0 {
+            fahrtSeit = Date(timeIntervalSince1970: seit)
+            letzteBewegung = Date(timeIntervalSince1970: max(seit, UserDefaults.standard.double(forKey: Ablage.bewegung)))
+        }
+        let sperre = UserDefaults.standard.double(forKey: Ablage.sperreBis)
+        if sperre > Date().timeIntervalSince1970 { sperreBis = Date(timeIntervalSince1970: sperre) }
         dienst.delegate = self
         erlaubnis = Self.erlaubnis(dienst.authorizationStatus)
     }
@@ -213,10 +305,12 @@ final class Standort: NSObject, ObservableObject {
     }
 
     func ausschalten() {
-        fahrtBeenden()
-        probeBeenden()
+        // Zuerst aus: Sonst setzt das Beenden noch einmal den Kreis, der die App wieder weckt.
         an = false
         UserDefaults.standard.set(false, forKey: Ablage.an)
+        fahrtBeenden(grund: "Aufzeichnung ausgeschaltet")
+        probeBeenden()
+        dienst.stopUpdatingLocation()
         dienst.stopMonitoringSignificantLocationChanges()
         dienst.stopMonitoringVisits()
         for region in dienst.monitoredRegions { dienst.stopMonitoring(for: region) }
@@ -231,8 +325,11 @@ final class Standort: NSObject, ObservableObject {
         dienst.startMonitoringSignificantLocationChanges()
         dienst.startMonitoringVisits()
         if let fahrtSeit {
-            if Standortregel.fahrtZuEnde(seitBewegung: 0, seitBeginn: Date().timeIntervalSince(fahrtSeit)) {
-                fahrtBeenden()
+            // War die App zwischendurch beendet, zählt die letzte Bewegung von damals. Sonst liefe eine alte Fahrt
+            // weiter, wenn iOS die App Stunden später aus einem anderen Grund weckt (etwa für Health).
+            if Standortregel.fahrtZuEnde(seitBewegung: Date().timeIntervalSince(letzteBewegung),
+                                         seitBeginn: Date().timeIntervalSince(fahrtSeit)) {
+                fahrtBeenden(grund: "alte Fahrt nach Neustart der App")
             } else {
                 genauAufzeichnen()
             }
@@ -242,8 +339,11 @@ final class Standort: NSObject, ObservableObject {
     // MARK: Fahrt
 
     /// Genaue, laufende Aufzeichnung, etwa wenn sich das iPhone mit dem Auto verbindet.
-    func fahrtStarten() {
+    /// `vonSelbst`: von der App erkannt, nicht mit Schalter oder Kurzbefehl begonnen.
+    func fahrtStarten(grund: String, vonSelbst: Bool = false) {
         guard an else { return }
+        if !vonSelbst { sperren(bis: nil) }
+        bewegt(Date())
         if fahrtSeit == nil {
             // Aus einer Probe wird eine Fahrt: Sie zählt ab dem Beginn der Probe.
             let beginn = probeSeit ?? Date()
@@ -252,8 +352,23 @@ final class Standort: NSObject, ObservableObject {
             UserDefaults.standard.set(beginn.timeIntervalSince1970, forKey: Ablage.fahrtSeit)
             Fahrtenbuch.shared.beginnen(beginn, ort: abfahrtsort ?? letzterOrt ?? vorigerOrt)
             abfahrtsort = nil
+            UserDefaults.standard.set(vonSelbst, forKey: Ablage.vonSelbst)
+            Protokoll.shared.neu("Fahrt begonnen: \(grund)", ok: true)
         }
         genauAufzeichnen()
+    }
+
+    private func bewegt(_ zeit: Date) {
+        letzteBewegung = zeit
+        // Nicht bei jedem Punkt schreiben.
+        guard abs(zeit.timeIntervalSince(bewegungGesichert)) >= 30 else { return }
+        bewegungGesichert = zeit
+        UserDefaults.standard.set(zeit.timeIntervalSince1970, forKey: Ablage.bewegung)
+    }
+
+    private func sperren(bis: Date?) {
+        sperreBis = bis
+        UserDefaults.standard.set(bis?.timeIntervalSince1970 ?? 0, forKey: Ablage.sperreBis)
     }
 
     // MARK: Fahrten selbst erkennen
@@ -261,18 +376,30 @@ final class Standort: NSObject, ObservableObject {
     /// iOS weckt die App, wenn das iPhone den Kreis um den letzten Aufenthaltsort verlässt.
     private func zaunSetzen(_ ort: CLLocation?) {
         guard an, automatisch, erlaubnis == .immer, let ort,
+              let radius = Standortregel.zaunRadius(genauigkeit: ort.horizontalAccuracy),
               CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
-        let region = CLCircularRegion(center: ort.coordinate, radius: Standortregel.zaunMeter, identifier: Self.zaun)
+        for case let alt as CLCircularRegion in dienst.monitoredRegions where alt.identifier == Self.zaun {
+            let mitte = CLLocation(latitude: alt.center.latitude, longitude: alt.center.longitude)
+            if Standortregel.zaunBehalten(meterVomZaun: ort.distance(from: mitte), zaunRadius: alt.radius,
+                                          genauigkeit: ort.horizontalAccuracy) { return }
+        }
+        let region = CLCircularRegion(center: ort.coordinate, radius: radius, identifier: Self.zaun)
         region.notifyOnExit = true
         region.notifyOnEntry = false
         dienst.startMonitoring(for: region)
     }
 
     /// Kurz genau messen: Wird daraus Fahrtempo, beginnt eine Fahrt, sonst endet die Probe von selbst.
-    private func probeStarten() {
-        guard an, automatisch, fahrtSeit == nil, probeSeit == nil,
-              Standortregel.probeErlaubt(seitLetzter: Date().timeIntervalSince(letzteProbe)) else { return }
+    /// `wegenTempo`: Zwei grobe Punkte sehen nach Fahrtempo aus; sonst hat das iPhone den Kreis verlassen.
+    private func probeStarten(wegenTempo: Bool = false) {
+        guard an, automatisch, fahrtSeit == nil, probeSeit == nil, Date() >= sperreBis ?? .distantPast,
+              Standortregel.probeErlaubt(seitLetzter: Date().timeIntervalSince(letzteProbe), wegenTempo: wegenTempo)
+        else { return }
         probeSeit = Date()
+        nachweis = Fahrtnachweis()
+        probenort = nil
+        probeWeitester = nil
+        Protokoll.shared.neu(wegenTempo ? "GPS-Prüfung: Ortswechsel mit Fahrtempo" : "GPS-Prüfung: Umkreis verlassen", ok: true)
         abfahrtsort = letzterOrt ?? vorigerOrt
         genauAufzeichnen()
     }
@@ -290,7 +417,6 @@ final class Standort: NSObject, ObservableObject {
     }
 
     private func genauAufzeichnen() {
-        letzteBewegung = Date()
         anker = nil
         dienst.desiredAccuracy = kCLLocationAccuracyBest
         dienst.distanceFilter = kCLDistanceFilterNone
@@ -299,10 +425,14 @@ final class Standort: NSObject, ObservableObject {
         dienst.startUpdatingLocation()
     }
 
-    func fahrtBeenden() {
+    /// `vonHand`: mit dem Schalter in der App. Dann beginnt eine Weile keine Fahrt von selbst.
+    func fahrtBeenden(grund: String, vonHand: Bool = false) {
+        if vonHand { sperren(bis: Date().addingTimeInterval(Standortregel.sperre)) }
         guard fahrtSeit != nil else { return }
         fahrtSeit = nil
         UserDefaults.standard.removeObject(forKey: Ablage.fahrtSeit)
+        UserDefaults.standard.removeObject(forKey: Ablage.vonSelbst)
+        Protokoll.shared.neu("Fahrt beendet: \(grund)", ok: true)
         Fahrtenbuch.shared.beenden()
         dienst.stopUpdatingLocation()
         dienst.showsBackgroundLocationIndicator = false
@@ -318,28 +448,30 @@ final class Standort: NSObject, ObservableObject {
         // Tempo gegen den vorigen Ort von iOS, nicht gegen den zuletzt gespeicherten.
         let kmh = Standortregel.tempo(
             gemessen: ort.speed, genauigkeit: ort.horizontalAccuracy,
+            genauigkeitVorher: vorigerOrt?.horizontalAccuracy ?? 0,
             meter: vorigerOrt.map { ort.distance(from: $0) },
             sekunden: vorigerOrt.map { ort.timestamp.timeIntervalSince($0.timestamp) })
-        if ort.horizontalAccuracy >= 0 { vorigerOrt = ort }
-        if fahrtSeit == nil, automatisch {
-            if Standortregel.istFahrtempo(kmh) {
-                fahrtStarten()
-            } else if let probeSeit, Standortregel.probeVorbei(seitBeginn: ort.timestamp.timeIntervalSince(probeSeit)) {
-                probeBeenden()
-            }
-        }
+        if ort.horizontalAccuracy >= 0, ort.timestamp >= vorigerOrt?.timestamp ?? .distantPast { vorigerOrt = ort }
+        if fahrtSeit == nil, automatisch { fahrtErkennen(ort, kmh: kmh) }
         let genau = fahrtSeit != nil || probeSeit != nil
         let fahrt = fahrtSeit != nil
         if fahrt {
             // Bewegung erkennen, damit eine vergessene Fahrt von selbst endet.
-            if anker == nil { anker = ort }
-            if Standortregel.istBewegung(meterProSekunde: ort.speed, meterVomAnker: anker.map { ort.distance(from: $0) }) {
-                letzteBewegung = ort.timestamp
-                anker = ort
+            if ort.horizontalAccuracy >= 0, ort.horizontalAccuracy <= Standortregel.fahrtGenauigkeit,
+               ort.timestamp >= letzteBewegung {
+                if anker == nil { anker = ort }
+                let tempoGilt = Standortregel.verlaesslich(genauigkeit: ort.horizontalAccuracy,
+                                                           tempoGenauigkeit: ort.speedAccuracy)
+                if Standortregel.istBewegung(meterProSekunde: tempoGilt ? ort.speed : -1,
+                                             meterVomAnker: anker.map { ort.distance(from: $0) },
+                                             genauigkeit: ort.horizontalAccuracy) {
+                    bewegt(ort.timestamp)
+                    anker = ort
+                }
             }
             if let fahrtSeit, Standortregel.fahrtZuEnde(seitBewegung: ort.timestamp.timeIntervalSince(letzteBewegung),
                                                         seitBeginn: ort.timestamp.timeIntervalSince(fahrtSeit)) {
-                fahrtBeenden()
+                fahrtBeenden(grund: "Stillstand")
                 return
             }
         }
@@ -359,6 +491,28 @@ final class Standort: NSObject, ObservableObject {
             alt: ort.verticalAccuracy >= 0 ? Int(ort.altitude.rounded()) : nil,
             cog: ort.course >= 0 ? Int(ort.course.rounded()) : nil,
             t: nil, m: genau ? 2 : 1))
+    }
+
+    /// Grobe Punkte lösen höchstens eine Probe aus. Eine Fahrt beginnt erst, wenn genaue Messungen sie belegen.
+    private func fahrtErkennen(_ ort: CLLocation, kmh: Double?) {
+        let frisch = Standortregel.istFrisch(alter: Date().timeIntervalSince(ort.timestamp))
+        guard let probeSeit else {
+            if frisch, Standortregel.istFahrtempo(kmh) { probeStarten(wegenTempo: true) }
+            return
+        }
+        if frisch, Standortregel.verlaesslich(genauigkeit: ort.horizontalAccuracy, tempoGenauigkeit: ort.speedAccuracy),
+           nachweis.neu(kmh: kmh, zeit: ort.timestamp, lat: ort.coordinate.latitude, lon: ort.coordinate.longitude) {
+            fahrtStarten(grund: "von selbst erkannt", vonSelbst: true)
+            return
+        }
+        if frisch, ort.horizontalAccuracy >= 0, ort.horizontalAccuracy <= Standortregel.nachweisGenauigkeit {
+            let start = probenort ?? ort
+            probenort = start
+            probeWeitester = max(probeWeitester ?? 0, ort.distance(from: start))
+        }
+        if Standortregel.probeVorbei(seitBeginn: Date().timeIntervalSince(probeSeit), weitester: probeWeitester) {
+            probeBeenden()
+        }
     }
 
     private func neuerBesuch(lat: Double, lon: Double, genauigkeit: Double, zeit: Date) {

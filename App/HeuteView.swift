@@ -139,6 +139,9 @@ struct HeuteView: View {
     @State private var standVon: Date?
     @State private var fehler: String?
 
+    /// Der angezeigte Tag, für alle Tabs derselbe. Erfasst wird immer jetzt.
+    private var gewaehlt: String { zustand.tagauswahl.tag(heute: Kalendertag.heute()) }
+
     private let spalten = [GridItem(.flexible(), spacing: Abstand.kachel), GridItem(.flexible(), spacing: Abstand.kachel)]
 
     var body: some View {
@@ -223,8 +226,15 @@ struct HeuteView: View {
                     .padding(.vertical, Abstand.eng)
                     .background(Color.grund)
             }
-            .navigationTitle("Heute")
+            .navigationTitle(Kalendertag.name(gewaehlt, heute: Kalendertag.heute()))
             .navigationBarTitleDisplayMode(.inline)
+            // In der Titelleiste statt im Inhalt: Die Seite soll möglichst ohne Scrollen auskommen.
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    TagWahl(tag: zustand.tagBinding(heute: Kalendertag.heute()), heute: Kalendertag.heute(), schlicht: true)
+                        .frame(width: 260)
+                }
+            }
             .sheet(isPresented: $traegtGewichtEin) {
                 GewichtBlatt(vorschlag: tag?.koerper?.gewicht?.kg)
             }
@@ -232,7 +242,7 @@ struct HeuteView: View {
                 await schlange.senden(alle: true)
                 await laden()
             }
-            .task { await laden() }
+            .task(id: gewaehlt) { await laden() }
             .onChange(of: schlange.neuesAmServer) {
                 Task { await laden() }
             }
@@ -258,7 +268,7 @@ struct HeuteView: View {
                     .font(.footnote)
                     .foregroundStyle(Color.text2)
             } else {
-                Text((tag.essen?.anzahl ?? 0) == 0 ? "Heute ist noch nichts eingetragen." : "Noch kein Kalorienziel festgelegt.")
+                Text((tag.essen?.anzahl ?? 0) == 0 ? (gewaehlt == Kalendertag.heute() ? "Heute ist noch nichts eingetragen." : "An diesem Tag ist nichts eingetragen.") : "Noch kein Kalorienziel festgelegt.")
                     .font(.footnote)
                     .foregroundStyle(Color.text2)
             }
@@ -300,15 +310,27 @@ struct HeuteView: View {
                 koerper: nil)
             return
         }
+        let gewaehlt = self.gewaehlt
+        // Heute ohne Datum: Dann zeigt der Server beim Essen bis 4 Uhr früh noch den Vortag.
+        let istHeute = gewaehlt == Kalendertag.heute()
+        let merkname = istHeute ? "heute" : "heute-\(gewaehlt)"
+        // Nie die Werte eines anderen Tages unter dem neuen Datum zeigen.
+        if tag?.tag != gewaehlt {
+            tag = nil
+            standVon = nil
+            fehler = nil
+        }
         do {
-            let neu = try await zustand.api().lesen(Tagesueberblick.self, "GET", "/api/app/heute")
+            let neu = try await zustand.api().lesen(Tagesueberblick.self, "GET",
+                                                    istHeute ? "/api/app/heute" : "/api/app/heute?tag=\(gewaehlt)")
+            schlange.merken(neu, als: merkname)
+            guard gewaehlt == self.gewaehlt else { return }
             tag = neu
             standVon = nil
             fehler = nil
-            schlange.merken(neu, als: "heute")
         } catch {
-            if Task.isCancelled { return }
-            if let (alt, wann) = schlange.gemerkt(Tagesueberblick.self, "heute") {
+            if Task.isCancelled || gewaehlt != self.gewaehlt { return }
+            if let (alt, wann) = schlange.gemerkt(Tagesueberblick.self, merkname) {
                 tag = alt
                 standVon = wann
             } else {

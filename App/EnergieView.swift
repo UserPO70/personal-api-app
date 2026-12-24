@@ -142,6 +142,12 @@ struct EnergieView: View {
                     Text("120 Tage").tag(120)
                 }
                 .pickerStyle(.segmented)
+                if let bis = zustand.rueckblickBis {
+                    Text("Stand \(Kalendertag.name(bis, heute: Kalendertag.heute())), wie auf den Tabs gewählt")
+                        .font(.footnote)
+                        .foregroundStyle(Color.text2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let bilanz {
                     inhalt(bilanz)
                 } else if let fehler {
@@ -444,9 +450,11 @@ struct EnergieView: View {
             bilanz = Energiebilanz.demo(tage: tage)
             return
         }
-        let merkname = "bilanz-\(tage)"
+        let bis = zustand.rueckblickBis
+        let merkname = Zeitraum.merkname("bilanz-\(tage)", bis: bis)
         do {
-            let neu = try await zustand.api().lesen(Energiebilanz.self, "GET", "/api/koerper/bilanz?tage=\(tage)")
+            let neu = try await zustand.api().lesen(Energiebilanz.self, "GET",
+                                                    Zeitraum.pfad("/api/koerper/bilanz?tage=\(tage)", bis: bis))
             schlange.merken(neu, als: merkname)
             guard tage == self.tage else { return }
             bilanz = neu

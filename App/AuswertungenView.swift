@@ -1,12 +1,26 @@
 import Charts
 import SwiftUI
 
+/// Zeiträume, die am gewählten Tag enden. Ohne `bis` enden sie am letzten Tag mit Daten.
+enum Zeitraum {
+    static func pfad(_ pfad: String, bis: String?) -> String {
+        bis.map { "\(pfad)&bis=\($0)" } ?? pfad
+    }
+
+    static func merkname(_ name: String, bis: String?) -> String {
+        bis.map { "\(name)-\($0)" } ?? name
+    }
+}
+
 /// Der Tab „Auswertungen“: Kacheln mit kleinem Verlauf. Jede führt zur Kennzahl mit großem Diagramm.
 struct AuswertungenView: View {
     @EnvironmentObject private var zustand: AppZustand
     @ObservedObject private var schlange = Warteschlange.shared
     @State private var bilanz: Energiebilanz?
     @State private var verlauf: Tagesverlauf?
+    /// Bis zu welchem Tag `bilanz` und `verlauf` reichen, nil = heute.
+    @State private var bilanzBis: String?
+    @State private var verlaufBis: String?
     @State private var standVon: Date?
     @State private var fehler: String?
 
@@ -53,13 +67,13 @@ struct AuswertungenView: View {
                 .padding(.vertical, Abstand.kachel)
             }
             .background(Color.grund)
-            .navigationTitle("Auswertungen")
+            .mitTagWahl("Auswertungen")
             .refreshable {
                 await laden()
                 await bilanzLaden()
             }
-            .task { await laden() }
-            .task { await bilanzLaden() }
+            .task(id: zustand.rueckblickBis) { await laden() }
+            .task(id: zustand.rueckblickBis) { await bilanzLaden() }
         }
     }
 
@@ -67,7 +81,7 @@ struct AuswertungenView: View {
     private func kacheln(_ verlauf: Tagesverlauf) -> some View {
         let vorhanden = Kennzahl.allCases.filter { verlauf.schnitt($0) != nil }
         if vorhanden.isEmpty {
-            Text("In den letzten \(Self.tage) Tagen gibt es keine Daten zu Gesundheit oder PC-Zeit.")
+            Text("In diesen \(Self.tage) Tagen gibt es keine Daten zu Gesundheit oder PC-Zeit.")
                 .foregroundStyle(Color.text2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -89,13 +103,19 @@ struct AuswertungenView: View {
 
     private func kachel(_ kennzahl: Kennzahl, _ verlauf: Tagesverlauf) -> some View {
         let schnitt = verlauf.schnitt(kennzahl).map { "Ø \(kennzahl.text($0.wert))" }
-        let woche = verlauf.letzteWoche(kennzahl).map { "letzte 7 Tage \(kennzahl.text($0))" }
-        return Kennzahlwidget(kennzahl: kennzahl, wert: schnitt ?? "–", zusatz: woche ?? "letzte 7 Tage keine Daten",
+        let woche = verlauf.letzteWoche(kennzahl).map { "\(wochenname) \(kennzahl.text($0))" }
+        return Kennzahlwidget(kennzahl: kennzahl, wert: schnitt ?? "–", zusatz: woche ?? "\(wochenname) keine Daten",
                               verlauf: verlauf.tage.map { kennzahl.wert($0) })
     }
 
+    private var wochenname: String { zustand.rueckblickBis == nil ? "letzte 7 Tage" : "7 Tage bis dahin" }
+
     private var fusszeile: String {
         var text = "Durchschnitt der letzten \(Self.tage) Tage, gerechnet nur über Tage mit Daten."
+        if let bis = zustand.rueckblickBis {
+            text = "Durchschnitt der \(Self.tage) Tage bis \(Kalendertag.name(bis, heute: Kalendertag.heute())), "
+                + "gerechnet nur über Tage mit Daten."
+        }
         if let standVon {
             text += " Server nicht erreichbar. Stand von \(standVon.formatted(date: .abbreviated, time: .shortened))."
         }
@@ -108,11 +128,19 @@ struct AuswertungenView: View {
             return
         }
         // Derselbe Zeitraum wie auf der Seite dahinter, damit sie auch ohne Server etwas zeigt.
-        if let neu = try? await zustand.api().lesen(Energiebilanz.self, "GET", "/api/koerper/bilanz?tage=60") {
+        let bis = zustand.rueckblickBis
+        let merkname = Zeitraum.merkname("bilanz-60", bis: bis)
+        if bis != bilanzBis {
+            bilanz = nil
+            bilanzBis = bis
+        }
+        let neu = try? await zustand.api().lesen(Energiebilanz.self, "GET", Zeitraum.pfad("/api/koerper/bilanz?tage=60", bis: bis))
+        if let neu { schlange.merken(neu, als: merkname) }
+        guard !Task.isCancelled, bis == zustand.rueckblickBis else { return }
+        if let neu {
             bilanz = neu
-            schlange.merken(neu, als: "bilanz-60")
         } else if bilanz == nil {
-            bilanz = schlange.gemerkt(Energiebilanz.self, "bilanz-60")?.0
+            bilanz = schlange.gemerkt(Energiebilanz.self, merkname)?.0
         }
     }
 
@@ -121,15 +149,26 @@ struct AuswertungenView: View {
             verlauf = Tagesverlauf.demo(tage: Self.tage)
             return
         }
+        let bis = zustand.rueckblickBis
+        let merkname = Zeitraum.merkname("verlauf-\(Self.tage)", bis: bis)
+        // Nie die Werte eines anderen Zeitraums unter dem neuen Datum zeigen.
+        if bis != verlaufBis {
+            verlauf = nil
+            standVon = nil
+            fehler = nil
+            verlaufBis = bis
+        }
         do {
-            let neu = try await zustand.api().lesen(Tagesverlauf.self, "GET", "/api/dashboard/verlauf?tage=\(Self.tage)")
+            let neu = try await zustand.api().lesen(Tagesverlauf.self, "GET",
+                                                    Zeitraum.pfad("/api/dashboard/verlauf?tage=\(Self.tage)", bis: bis))
+            schlange.merken(neu, als: merkname)
+            guard bis == zustand.rueckblickBis else { return }
             verlauf = neu
             standVon = nil
             fehler = nil
-            schlange.merken(neu, als: "verlauf-\(Self.tage)")
         } catch {
-            if Task.isCancelled { return }
-            if let (alt, wann) = schlange.gemerkt(Tagesverlauf.self, "verlauf-\(Self.tage)") {
+            if Task.isCancelled || bis != zustand.rueckblickBis { return }
+            if let (alt, wann) = schlange.gemerkt(Tagesverlauf.self, merkname) {
                 verlauf = alt
                 standVon = wann
             } else {
@@ -237,9 +276,9 @@ struct KennzahlView: View {
                 .chartYAxisLabel(kennzahl.achse)
                 .frame(height: 220)
                 .padding(.vertical, Abstand.winzig)
-                .accessibilityLabel("\(kennzahl.name) je Tag, letzte \(tage) Tage")
+                .accessibilityLabel("\(kennzahl.name) je Tag, \(tage) Tage")
             } else {
-                Text("In den letzten \(tage) Tagen gibt es dazu keine Daten.")
+                Text("In diesen \(tage) Tagen gibt es dazu keine Daten.")
                     .foregroundStyle(Color.text2)
             }
         } footer: {
@@ -251,6 +290,9 @@ struct KennzahlView: View {
         var text = kennzahl.jeTag ? "Säulen sind einzelne Tage" : "Punkte sind einzelne Tage"
         text += verlauf.linie(kennzahl).isEmpty ? "." : ", die Linie ist das Mittel über 7 Tage."
         text += " Tage ohne Daten bleiben leer und zählen nicht als 0."
+        if let bis = zustand.rueckblickBis {
+            text += " Zeitraum bis \(Kalendertag.name(bis, heute: Kalendertag.heute())), wie oben auf den Tabs gewählt."
+        }
         if let standVon {
             text += " Server nicht erreichbar. Stand von \(standVon.formatted(date: .abbreviated, time: .shortened))."
         }
@@ -324,9 +366,11 @@ struct KennzahlView: View {
             pc = kennzahl == .pcZeit ? PcKategorien.demo : nil
             return
         }
-        let merkname = "verlauf-\(tage)"
+        let bis = zustand.rueckblickBis
+        let merkname = Zeitraum.merkname("verlauf-\(tage)", bis: bis)
         do {
-            let neu = try await zustand.api().lesen(Tagesverlauf.self, "GET", "/api/dashboard/verlauf?tage=\(tage)")
+            let neu = try await zustand.api().lesen(Tagesverlauf.self, "GET",
+                                                    Zeitraum.pfad("/api/dashboard/verlauf?tage=\(tage)", bis: bis))
             verlauf = neu
             standVon = nil
             fehler = nil
@@ -343,12 +387,13 @@ struct KennzahlView: View {
         }
         guard kennzahl == .pcZeit else { return }
         do {
-            let neu = try await zustand.api().lesen(PcKategorien.self, "GET", "/api/pc/kategorien?tage=\(tage)")
+            let neu = try await zustand.api().lesen(PcKategorien.self, "GET",
+                                                    Zeitraum.pfad("/api/pc/kategorien?tage=\(tage)", bis: bis))
             pc = neu
-            schlange.merken(neu, als: "pc-\(tage)")
+            schlange.merken(neu, als: Zeitraum.merkname("pc-\(tage)", bis: bis))
         } catch {
             if Task.isCancelled { return }
-            pc = schlange.gemerkt(PcKategorien.self, "pc-\(tage)")?.0
+            pc = schlange.gemerkt(PcKategorien.self, Zeitraum.merkname("pc-\(tage)", bis: bis))?.0
         }
     }
 }

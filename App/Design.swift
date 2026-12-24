@@ -205,23 +205,16 @@ struct Tagauswahl: Equatable {
     }
 }
 
-/// Tag zurück, Name des Tages, Tag vor: oben in „Heute“, „Essen“ und „Orte“. In die Zukunft geht es nicht.
-struct TagWahl: View {
+/// Tag zurück, Name des Tages, Tag vor. Kommt nur über `mitTagWahl` auf eine Seite. In die Zukunft geht es nicht.
+private struct TagWahl: View {
+    /// Fest und schmal genug, dass auch neben einem Knopf in der Leiste alles mittig bleibt.
+    static let breite: CGFloat = 220
+
     @Binding var tag: String
     let heute: String
-    /// Ohne eigene Fläche, für die Titelleiste.
-    var schlicht = false
 
     var body: some View {
-        if schlicht {
-            inhalt
-        } else {
-            inhalt.alsFlaeche(innen: Abstand.winzig, ecke: Ecke.feld)
-        }
-    }
-
-    private var inhalt: some View {
-        HStack(spacing: Abstand.eng) {
+        HStack(spacing: 0) {
             Button {
                 tag = Kalendertag.verschoben(tag, um: -1)
             } label: {
@@ -229,11 +222,12 @@ struct TagWahl: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Tag davor")
-            Spacer(minLength: 0)
             Text(Kalendertag.name(tag, heute: heute))
                 .font(.headline)
                 .monospacedDigit()
-            Spacer(minLength: 0)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
             Button {
                 tag = Kalendertag.verschoben(tag, um: 1)
             } label: {
@@ -244,5 +238,31 @@ struct TagWahl: View {
             .accessibilityLabel("Tag danach")
         }
         .buttonStyle(.borderless)
+        .frame(width: Self.breite, height: 44)
+    }
+}
+
+private struct MitTagWahl: ViewModifier {
+    @EnvironmentObject private var zustand: AppZustand
+    let titel: String
+    let heute: String
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(titel)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    TagWahl(tag: zustand.tagBinding(heute: heute), heute: heute)
+                }
+            }
+    }
+}
+
+extension View {
+    /// Der angezeigte Tag mittig in der Titelleiste, auf jedem Tab an genau derselben Stelle. Er scrollt nicht mit.
+    /// `titel` ist nur für den Zurück-Knopf der Unterseiten und VoiceOver da; `heute` ist der laufende Tag des Bereichs.
+    func mitTagWahl(_ titel: String, heute: String = Kalendertag.heute()) -> some View {
+        modifier(MitTagWahl(titel: titel, heute: heute))
     }
 }

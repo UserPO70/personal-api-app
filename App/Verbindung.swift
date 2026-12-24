@@ -78,7 +78,15 @@ final class AppZustand: ObservableObject {
         verbindung = Self.gespeichert()
     }
 
-    /// Für `TagWahl`. `heute` ist der laufende Tag des Bereichs.
+    /// Der gewählte Tag, wenn es nicht heute ist: letzter Tag der Zeiträume in „Auswertungen“ und dahinter.
+    /// Bei heute entscheidet der Server selbst, bis wohin es Daten gibt.
+    var rueckblickBis: String? {
+        let heute = Kalendertag.heute()
+        let tag = tagauswahl.tag(heute: heute)
+        return tag == heute ? nil : tag
+    }
+
+    /// Für `mitTagWahl`. `heute` ist der laufende Tag des Bereichs.
     func tagBinding(heute: String) -> Binding<String> {
         Binding(get: { self.tagauswahl.tag(heute: heute) },
                 set: { self.tagauswahl.waehlen($0, heute: heute) })

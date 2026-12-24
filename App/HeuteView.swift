@@ -215,15 +215,7 @@ struct HeuteView: View {
                     .padding(.vertical, Abstand.eng)
                     .background(Color.grund)
             }
-            .navigationTitle(Kalendertag.name(gewaehlt, heute: Kalendertag.heute()))
-            .navigationBarTitleDisplayMode(.inline)
-            // In der Titelleiste statt im Inhalt: Die Seite soll möglichst ohne Scrollen auskommen.
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    TagWahl(tag: zustand.tagBinding(heute: Kalendertag.heute()), heute: Kalendertag.heute(), schlicht: true)
-                        .frame(width: 260)
-                }
-            }
+            .mitTagWahl(Kalendertag.name(gewaehlt, heute: Kalendertag.heute()))
             .sheet(isPresented: $traegtGewichtEin) {
                 GewichtBlatt(vorschlag: tag?.koerper?.gewicht?.kg)
             }

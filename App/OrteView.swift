@@ -29,11 +29,6 @@ struct OrteView: View {
                     }
                 }
                 Section {
-                    TagWahl(tag: zustand.tagBinding(heute: Kalendertag.heute()), heute: Kalendertag.heute())
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-                Section {
                     Kartenvorschau(tag: tag)
                         .id("\(tag)|\(karteStand)")
                         .frame(height: 220)
@@ -65,7 +60,7 @@ struct OrteView: View {
                     Section { ProgressView() }
                 }
             }
-            .navigationTitle("Orte")
+            .mitTagWahl("Orte")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {

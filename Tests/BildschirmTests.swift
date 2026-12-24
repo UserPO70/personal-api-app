@@ -9,8 +9,9 @@ import XCTest
 final class BildschirmTests: XCTestCase {
     private let ordner = URL(fileURLWithPath: "/tmp/personal-api-bildschirme")
 
+    @discardableResult
     private func foto<Inhalt: View>(_ name: String, hoehe: CGFloat = 852, dunkel: Bool = false,
-                                    _ inhalt: Inhalt) async throws {
+                                    _ inhalt: Inhalt) async throws -> (bild: UIImage, oben: CGFloat) {
         let szene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let zustand = AppZustand()
         zustand.demo = true
@@ -29,6 +30,41 @@ final class BildschirmTests: XCTestCase {
         let daten = try XCTUnwrap(bild.pngData())
         try daten.write(to: ordner.appendingPathComponent("\(name).png"))
         XCTAssertGreaterThan(daten.count, 10_000)
+        return (bild, fenster.safeAreaInsets.top)
+    }
+
+    /// Die Helligkeit jedes Bildpunkts im Streifen der Titelleiste, in dem die Tagesauswahl steht.
+    private func tagesstreifen(_ foto: (bild: UIImage, oben: CGFloat)) throws -> [UInt8] {
+        let breite = 220, hoehe = 44
+        var punkte = [UInt8](repeating: 0, count: breite * hoehe)
+        let ganz = try XCTUnwrap(foto.bild.cgImage)
+        let mass = foto.bild.scale
+        let ausschnitt = try XCTUnwrap(ganz.cropping(to: CGRect(
+            x: (foto.bild.size.width - CGFloat(breite)) / 2 * mass, y: foto.oben * mass,
+            width: CGFloat(breite) * mass, height: CGFloat(hoehe) * mass)))
+        try punkte.withUnsafeMutableBytes { speicher in
+            let flaeche = try XCTUnwrap(CGContext(data: speicher.baseAddress, width: breite, height: hoehe,
+                                                  bitsPerComponent: 8, bytesPerRow: breite,
+                                                  space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            flaeche.draw(ausschnitt, in: CGRect(x: 0, y: 0, width: breite, height: hoehe))
+        }
+        return punkte
+    }
+
+    /// Beim Wechsel des Tabs darf die Tagesauswahl nicht springen: Der Streifen sieht auf allen vier Tabs gleich aus.
+    func testTagesauswahlSitztUeberallGleich() async throws {
+        let heute = try tagesstreifen(try await foto("tag-heute", HeuteView()))
+        let schrift = heute.filter { $0 < 128 }.count
+        XCTAssertGreaterThan(schrift, 50, "In der Titelleiste steht kein Tag")
+        let andere = [("essen", try tagesstreifen(try await foto("tag-essen", EssenView()))),
+                      ("orte", try tagesstreifen(try await foto("tag-orte", OrteView()))),
+                      ("auswertungen", try tagesstreifen(try await foto("tag-auswertungen", AuswertungenView())))]
+        for (name, streifen) in andere {
+            let anders = zip(heute, streifen).filter { abs(Int($0) - Int($1)) > 60 }.count
+            // Schon ein Versatz um einen Punkt verändert einen großen Teil der Schrift.
+            XCTAssertLessThan(anders, schrift / 10, "Tagesauswahl sitzt auf „\(name)“ anders als auf „Heute“")
+        }
     }
 
     func testHeute() async throws {

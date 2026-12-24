@@ -47,17 +47,12 @@ struct EssenView: View {
                 if !schlange.analysen.isEmpty {
                     analysen
                 }
-                Section {
-                    TagWahl(tag: zustand.tagBinding(heute: Essenstag.heute()), heute: Essenstag.heute())
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
                 essenstag
                 if let tag, tag.tag == gewaehlt, standVon == nil, tag.fragtNachAllem(heute: Essenstag.heute()) {
                     vollstaendig(tag)
                 }
             }
-            .navigationTitle("Essen")
+            .mitTagWahl("Essen", heute: Essenstag.heute())
             .refreshable {
                 await schlange.senden(alle: true)
                 await schlange.analysenPruefen()

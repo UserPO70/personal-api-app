@@ -67,6 +67,39 @@ final class BildschirmTests: XCTestCase {
         }
     }
 
+    /// Ohne Standortaufzeichnung fehlt „Orte“ in der Leiste, die übrigen vier teilen sich den Platz.
+    func testLeisteOhneOrte() async throws {
+        let stand = Blaetterstand()
+        stand.stelle = 3
+        try await foto("leiste-ohne-orte", ZStack(alignment: .bottom) {
+            HeuteView()
+            Tableiste(tab: .constant(.einstellungen), tabs: Reiter.sichtbar(orte: false), stand: stand)
+        })
+    }
+
+    /// Beim Wischen wird ein ausgeblendeter Tab übersprungen.
+    func testWischenUeberspringtOrte() {
+        let bildschirme = Reiter.allCases.map { _ in UIViewController() }
+        let blaetterer = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+        let koordinator = Seiten.Coordinator(tab: .constant(.heute), tabs: Reiter.sichtbar(orte: false),
+                                             bildschirme: bildschirme, stand: Blaetterstand())
+        func rechts(_ von: Reiter) -> UIViewController? {
+            koordinator.pageViewController(blaetterer, viewControllerAfter: bildschirme[von.rawValue])
+        }
+        func links(_ von: Reiter) -> UIViewController? {
+            koordinator.pageViewController(blaetterer, viewControllerBefore: bildschirme[von.rawValue])
+        }
+        XCTAssertIdentical(rechts(.essen), bildschirme[Reiter.auswertungen.rawValue])
+        XCTAssertIdentical(links(.auswertungen), bildschirme[Reiter.essen.rawValue])
+        XCTAssertNil(links(.heute))
+        XCTAssertNil(rechts(.einstellungen))
+        XCTAssertEqual(koordinator.stelle(.einstellungen), 3)
+
+        koordinator.tabs = Reiter.sichtbar(orte: true)
+        XCTAssertIdentical(rechts(.essen), bildschirme[Reiter.orte.rawValue])
+        XCTAssertEqual(koordinator.stelle(.einstellungen), 4)
+    }
+
     func testHeute() async throws {
         try await foto("heute-hell", HeuteView())
         try await foto("heute-dunkel", hoehe: 1200, dunkel: true, HeuteView())

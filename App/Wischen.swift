@@ -6,6 +6,11 @@ enum Reiter: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
+    /// Die Tabs, die gerade zu sehen sind. „Orte“ gibt es nur mit eingeschalteter Standortaufzeichnung.
+    static func sichtbar(orte: Bool) -> [Reiter] {
+        allCases.filter { $0 != .orte || orte }
+    }
+
     var name: String {
         switch self {
         case .heute: return "Heute"
@@ -82,22 +87,25 @@ struct Tableiste: View {
     static let hoehe: CGFloat = 64
 
     @Binding var tab: Reiter
+    /// Die sichtbaren Tabs von links nach rechts.
+    let tabs: [Reiter]
     @ObservedObject var stand: Blaetterstand
 
     private static let abstand: CGFloat = 2
 
     /// Der Tab, über dem die Markierung gerade am meisten steht: Er bekommt Farbe und volles Symbol.
     private var hervorgehoben: Reiter {
-        Reiter(rawValue: Int(stand.stelle.rounded())) ?? tab
+        let stelle = Int(stand.stelle.rounded())
+        return tabs.indices.contains(stelle) ? tabs[stelle] : tab
     }
 
     var body: some View {
         HStack(spacing: Self.abstand) {
-            ForEach(Reiter.allCases) { eintrag in
+            ForEach(tabs) { eintrag in
                 Button {
                     withAnimation(.snappy) {
                         tab = eintrag
-                        stand.stelle = CGFloat(eintrag.rawValue)
+                        stand.stelle = CGFloat(tabs.firstIndex(of: eintrag) ?? 0)
                     }
                 } label: {
                     VStack(spacing: 3) {
@@ -123,7 +131,7 @@ struct Tableiste: View {
         // Die Markierung liegt unter den Knöpfen und gleitet mit der Stelle der Seiten.
         .background(alignment: .leading) {
             GeometryReader { flaeche in
-                let anzahl = CGFloat(Reiter.allCases.count)
+                let anzahl = CGFloat(tabs.count)
                 let breite = (flaeche.size.width - Self.abstand * (anzahl - 1)) / anzahl
                 Capsule()
                     .fill(Color.primary.opacity(0.08))
@@ -148,13 +156,15 @@ struct Seiten: UIViewControllerRepresentable {
     let gesperrt: Bool
     /// Platz für die Tab-Leiste am unteren Rand jeder Seite.
     let platzUnten: CGFloat
-    /// Die Bildschirme in der Reihenfolge der Tabs. Nur beim Anlegen gelesen.
+    /// Die sichtbaren Tabs. Ausgeblendete behalten ihren Bildschirm, sind aber nicht erreichbar.
+    let tabs: [Reiter]
+    /// Die Bildschirme aller Tabs in der Reihenfolge von `Reiter`, auch der ausgeblendeten. Nur beim Anlegen gelesen.
     let seiten: [AnyView]
     /// Bekommt beim Wischen laufend die Stelle, für die Markierung in der Leiste.
     let stand: Blaetterstand
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(tab: $tab, bildschirme: seiten.map { UIHostingController(rootView: $0) }, stand: stand)
+        Coordinator(tab: $tab, tabs: tabs, bildschirme: seiten.map { UIHostingController(rootView: $0) }, stand: stand)
     }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -166,7 +176,7 @@ struct Seiten: UIViewControllerRepresentable {
         if bildschirme.indices.contains(tab.rawValue) {
             blaetterer.setViewControllers([bildschirme[tab.rawValue]], direction: .forward, animated: false)
         }
-        stand.stelle = CGFloat(tab.rawValue)
+        stand.stelle = context.coordinator.stelle(tab)
         context.coordinator.beobachten(blaetterer)
         return blaetterer
     }
@@ -174,6 +184,12 @@ struct Seiten: UIViewControllerRepresentable {
     func updateUIViewController(_ blaetterer: UIPageViewController, context: Context) {
         let koordinator = context.coordinator
         koordinator.tab = $tab
+        if koordinator.tabs != tabs {
+            koordinator.tabs = tabs
+            // Neu gesetzt vergisst die Blätter-Ansicht die gemerkten Nachbarn und fragt wieder nach.
+            blaetterer.dataSource = nil
+            blaetterer.dataSource = koordinator
+        }
         // Nur das seitliche Blättern sperren, nicht das Scrollen der Seiten selbst.
         for ansicht in blaetterer.view.subviews {
             (ansicht as? UIScrollView)?.isScrollEnabled = !gesperrt
@@ -195,16 +211,31 @@ struct Seiten: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
         var tab: Binding<Reiter>
+        var tabs: [Reiter]
+        /// Alle Bildschirme, die Stelle ist der `rawValue` des Tabs.
         let bildschirme: [UIViewController]
         let stand: Blaetterstand
         private var beobachtung: NSKeyValueObservation?
         /// Wahr, solange die Seiten nach einem Tipp auf die Leiste gleiten (nicht nach dem Finger).
         var programmatisch = false
 
-        init(tab: Binding<Reiter>, bildschirme: [UIViewController], stand: Blaetterstand) {
+        init(tab: Binding<Reiter>, tabs: [Reiter], bildschirme: [UIViewController], stand: Blaetterstand) {
             self.tab = tab
             self.bildschirme = bildschirme
             self.stand = stand
+            self.tabs = tabs
+        }
+
+        /// Die Stelle eines Tabs unter den sichtbaren, für die Markierung in der Leiste.
+        func stelle(_ tab: Reiter) -> CGFloat {
+            CGFloat(tabs.firstIndex(of: tab) ?? 0)
+        }
+
+        /// Der sichtbare Nachbar eines Bildschirms: `schritt` -1 links, 1 rechts.
+        private func nachbar(von bildschirm: UIViewController, schritt: Int) -> UIViewController? {
+            guard let nummer = bildschirme.firstIndex(of: bildschirm), let eigener = Reiter(rawValue: nummer),
+                  let stelle = tabs.firstIndex(of: eigener), tabs.indices.contains(stelle + schritt) else { return nil }
+            return bildschirme[tabs[stelle + schritt].rawValue]
         }
 
         /// Liest beim Wischen mit, wie weit die Seiten verschoben sind. Der Delegate der Scroll-Ansicht gehört der
@@ -219,21 +250,19 @@ struct Seiten: UIViewControllerRepresentable {
                     // erst, wenn die neue Seite ganz da ist.
                     guard let self, blaetterer != nil, !self.programmatisch, rollen.bounds.width > 0 else { return }
                     let versatz = (rollen.contentOffset.x - rollen.bounds.width) / rollen.bounds.width
-                    self.stand.gewischt(CGFloat(self.tab.wrappedValue.rawValue) + versatz, anzahl: self.bildschirme.count)
+                    self.stand.gewischt(self.stelle(self.tab.wrappedValue) + versatz, anzahl: self.tabs.count)
                 }
             }
         }
 
         func pageViewController(_ pageViewController: UIPageViewController,
                                 viewControllerBefore viewController: UIViewController) -> UIViewController? {
-            guard let stelle = bildschirme.firstIndex(of: viewController), stelle > 0 else { return nil }
-            return bildschirme[stelle - 1]
+            nachbar(von: viewController, schritt: -1)
         }
 
         func pageViewController(_ pageViewController: UIPageViewController,
                                 viewControllerAfter viewController: UIViewController) -> UIViewController? {
-            guard let stelle = bildschirme.firstIndex(of: viewController), stelle + 1 < bildschirme.count else { return nil }
-            return bildschirme[stelle + 1]
+            nachbar(von: viewController, schritt: 1)
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, didFinishAnimating finished: Bool,
@@ -241,13 +270,14 @@ struct Seiten: UIViewControllerRepresentable {
             guard completed, let sichtbar = pageViewController.viewControllers?.first,
                   let stelle = bildschirme.firstIndex(of: sichtbar), let neu = Reiter(rawValue: stelle) else {
                 // Abgebrochen: zurück auf den Tab, auf dem die Seiten stehen geblieben sind.
-                let bleibt = CGFloat(tab.wrappedValue.rawValue)
+                let bleibt = stelle(tab.wrappedValue)
                 MainActor.assumeIsolated { stand.stelle = bleibt }
                 return
             }
             tab.wrappedValue = neu
             // Die Markierung steht hier schon fast genau; ohne eigene Animation, damit nichts nachfedert.
-            MainActor.assumeIsolated { stand.stelle = CGFloat(stelle) }
+            let ziel = self.stelle(neu)
+            MainActor.assumeIsolated { stand.stelle = ziel }
         }
     }
 }

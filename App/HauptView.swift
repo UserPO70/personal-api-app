@@ -9,6 +9,11 @@ struct HauptView: View {
     @StateObject private var lage = Seitenlage()
     /// Nicht beobachtet: Nur die Leiste zeichnet bei jeder Bewegung neu, nicht die ganze Ansicht.
     @State private var stand = Blaetterstand()
+    /// Nur dieser eine Wert statt der ganzen Aufzeichnung: Die meldet sich während einer Fahrt alle paar Sekunden.
+    @State private var standortAn = Standort.shared.an
+
+    /// „Orte“ erscheint erst mit der Standortaufzeichnung. Die Demo hat keinen Schalter dafür und zeigt immer alles.
+    private var tabs: [Reiter] { Reiter.sichtbar(orte: zustand.demo || standortAn) }
 
     var body: some View {
         // Seiten nebeneinander: Beim Wischen gleitet der Nachbar-Tab mit dem Finger herein.
@@ -18,6 +23,7 @@ struct HauptView: View {
             Seiten(tab: $tab,
                    gesperrt: lage.aufUnterseite,
                    platzUnten: lage.aufUnterseite ? 0 : Tableiste.hoehe,
+                   tabs: tabs,
                    seiten: [
                        AnyView(HeuteView().environmentObject(zustand).environmentObject(lage)),
                        AnyView(EssenView().environmentObject(zustand).environmentObject(lage)),
@@ -28,11 +34,17 @@ struct HauptView: View {
                    stand: stand)
                 .ignoresSafeArea()
             if !lage.aufUnterseite {
-                Tableiste(tab: $tab, stand: stand)
+                Tableiste(tab: $tab, tabs: tabs, stand: stand)
             }
         }
         .ignoresSafeArea(.keyboard)
         .environmentObject(lage)
+        .onReceive(Standort.shared.$an) { standortAn = $0 }
+        .onChange(of: tabs) { _, neu in
+            if !neu.contains(tab) { tab = .heute }
+            // Die Tabs rechts von „Orte“ rücken; die Markierung bleibt auf dem offenen Tab.
+            withAnimation(.snappy) { stand.stelle = CGFloat(neu.firstIndex(of: tab) ?? 0) }
+        }
         // Verlässlichster Zeitpunkt zum Nachsenden: wenn die App geöffnet wird.
         .onChange(of: phase) { _, neu in
             if neu == .active {
@@ -194,7 +206,7 @@ struct EinstellungenView: View {
                     } header: {
                         Text("Standort")
                     } footer: {
-                        Text("Im Alltag meldet iOS größere Ortswechsel und Aufenthalte, das kostet kaum Akku. Mit „Fahrten selbst erkennen“ misst die App nach jedem Aufbruch bis zu drei Minuten lang genau; ab etwa 20 km/h wird daraus eine Fahrt, die genau aufgezeichnet wird und nach 5 Minuten Stillstand endet. Beendest du sie hier von Hand, beginnt 30 Minuten lang keine von selbst. Fahrrad und Bahn zählen dabei auch. Dafür braucht die App die Erlaubnis „Immer“. Die Punkte gehen an deinen eigenen Server, nie an Claude. Das ersetzt OwnTracks: Schalte es dort aus, sonst läuft beides doppelt.")
+                        Text("Eingeschaltet erscheint unten der Tab „Orte“. Schaltest du aus, verschwindet er; bisherige Orte bleiben auf dem Server. Im Alltag meldet iOS größere Ortswechsel und Aufenthalte, das kostet kaum Akku. Mit „Fahrten selbst erkennen“ misst die App nach jedem Aufbruch bis zu drei Minuten lang genau; ab etwa 20 km/h wird daraus eine Fahrt, die genau aufgezeichnet wird und nach 5 Minuten Stillstand endet. Beendest du sie hier von Hand, beginnt 30 Minuten lang keine von selbst. Fahrrad und Bahn zählen dabei auch. Dafür braucht die App die Erlaubnis „Immer“. Die Punkte gehen an deinen eigenen Server, nie an Claude. Das ersetzt OwnTracks: Schalte es dort aus, sonst läuft beides doppelt.")
                     }
                 }
                 Section {

@@ -270,7 +270,7 @@ struct Seiten: UIViewControllerRepresentable {
             guard completed, let sichtbar = pageViewController.viewControllers?.first,
                   let stelle = bildschirme.firstIndex(of: sichtbar), let neu = Reiter(rawValue: stelle) else {
                 // Abgebrochen: zurück auf den Tab, auf dem die Seiten stehen geblieben sind.
-                let bleibt = stelle(tab.wrappedValue)
+                let bleibt = self.stelle(tab.wrappedValue)
                 MainActor.assumeIsolated { stand.stelle = bleibt }
                 return
             }
